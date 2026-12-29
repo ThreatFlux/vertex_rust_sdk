@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use threatflux_vertex_rust_sdk::cache::CachedContent;
+use threatflux_vertex_rust_sdk::{cache::CachedContent, config::DEFAULT_MODEL};
 
-pub const MODEL: &str = "gemini-3.8-flash";
+pub const MODEL: &str = DEFAULT_MODEL;
 pub const DEFAULT_TTL_HOURS: u64 = 2;
 pub const REQUEST_PAUSE: Duration = Duration::from_millis(500);
 /// The guide, with this crate's own documents added, because a cache must hold

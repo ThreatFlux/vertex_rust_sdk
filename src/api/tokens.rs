@@ -16,7 +16,7 @@ impl VertexClient {
     ///
     /// # Arguments
     ///
-    /// * `model` - The model ID to use for tokenization (e.g., "gemini-2.0-flash-001")
+    /// * `model` - The model ID to use for tokenization (e.g., "gemini-3.8-flash")
     /// * `request` - The token counting request containing content to analyze
     ///
     /// # Example
@@ -32,7 +32,7 @@ impl VertexClient {
     /// };
     /// let client = VertexClient::new(config).await?;
     /// let request = CountTokensRequest::new("How many tokens are in this text?");
-    /// let response = client.count_tokens("gemini-2.0-flash-001", &request).await?;
+    /// let response = client.count_tokens("gemini-3.8-flash", &request).await?;
     ///
     /// println!("Token count: {}", response.total_tokens);
     /// # Ok(())
@@ -86,7 +86,7 @@ impl VertexClient {
     ///     ..Config::default()
     /// };
     /// let client = VertexClient::new(config).await?;
-    /// let token_count = client.count_text_tokens("gemini-2.0-flash-001", "Hello, world!").await?;
+    /// let token_count = client.count_text_tokens("gemini-3.8-flash", "Hello, world!").await?;
     ///
     /// println!("Token count: {}", token_count);
     /// # Ok(())

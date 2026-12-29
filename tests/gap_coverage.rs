@@ -134,3 +134,21 @@ fn embeddings_api_types_are_exported() {
     let batch = threatflux_vertex_rust_sdk::EmbeddingRequest::batch(vec!["a".into(), "b".into()]);
     assert_eq!(batch.instances.len(), 2);
 }
+
+#[test]
+fn examples_do_not_use_retired_models() {
+    let mut folders = vec![manifest_path("examples")];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).expect("examples should be readable") {
+            let path = entry.expect("example should be readable").path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let source = fs::read_to_string(&path).expect("example should be text");
+            for retired in ["gemini-1.", "gemini-2.0", "gemini-2.5-"] {
+                assert!(!source.contains(retired), "{} uses {retired}", path.display());
+            }
+        }
+    }
+}

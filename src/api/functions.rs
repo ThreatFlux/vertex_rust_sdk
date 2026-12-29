@@ -48,7 +48,7 @@ impl VertexClient {
     /// let request = GenerateContentRequest::new("What's the weather in Paris?")
     ///     .with_tools(vec![tool]);
     ///
-    /// let response = client.generate_with_functions("gemini-2.0-flash-001", &request).await?;
+    /// let response = client.generate_with_functions("gemini-3.8-flash", &request).await?;
     ///
     /// for function_call in response.function_calls() {
     ///     println!("Function called: {}", function_call.name);
@@ -139,7 +139,7 @@ impl VertexClient {
     /// };
     ///
     /// let _response = client
-    ///     .execute_function_calling_flow("gemini-2.0-flash-001", &request, executor)
+    ///     .execute_function_calling_flow("gemini-3.8-flash", &request, executor)
     ///     .await?;
     /// # Ok(())
     /// # }

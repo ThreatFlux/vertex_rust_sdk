@@ -1,8 +1,8 @@
 use crate::common::{EnvError, ExampleEnvironment};
 use thiserror::Error;
-use threatflux_vertex_rust_sdk::{GenerateContentRequest, GenerationConfig};
+use threatflux_vertex_rust_sdk::{config::DEFAULT_MODEL, GenerateContentRequest, GenerationConfig};
 
-pub const DEFAULT_MODEL_ID: &str = "gemini-2.0-flash-001";
+pub const DEFAULT_MODEL_ID: &str = DEFAULT_MODEL;
 pub const DEFAULT_PROMPT: &str = "Write a creative short story about a robot that discovers it can dream. Make it about 500 words.";
 
 #[derive(Debug, Default, PartialEq)]

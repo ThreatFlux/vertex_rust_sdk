@@ -21,7 +21,7 @@ impl VertexClient {
     ///
     /// # Arguments
     ///
-    /// * `model` - The model ID to use (e.g., "gemini-2.0-flash-001")
+    /// * `model` - The model ID to use (e.g., "gemini-3.8-flash")
     /// * `request` - The generation request containing content and configuration
     ///
     /// # Returns
@@ -43,7 +43,7 @@ impl VertexClient {
     /// };
     /// let client = VertexClient::new(config).await?;
     /// let request = GenerateContentRequest::new("Write a story");
-    /// let mut stream = client.stream_generate_content("gemini-2.0-flash-001", &request).await?;
+    /// let mut stream = client.stream_generate_content("gemini-3.8-flash", &request).await?;
     ///
     /// while let Some(chunk) = stream.next().await {
     ///     match chunk {

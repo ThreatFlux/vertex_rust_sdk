@@ -1,6 +1,8 @@
 //! Basic content generation example
 
-use threatflux_vertex_rust_sdk::{GenerateContentRequest, GenerationConfig, VertexClient};
+use threatflux_vertex_rust_sdk::{
+    config::DEFAULT_MODEL, GenerateContentRequest, GenerationConfig, VertexClient,
+};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -29,7 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Generating content...");
 
     // Generate content
-    let response = client.generate_content("gemini-2.0-flash-001", &request).await?;
+    let response = client.generate_content(DEFAULT_MODEL, &request).await?;
 
     // Print response
     if let Some(text) = response.text() {

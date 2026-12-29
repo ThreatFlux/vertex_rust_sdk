@@ -136,7 +136,7 @@ mod tests {
                 ..GenerationConfig::default()
             },
             tool: build_tool(),
-            model: "gemini-2.0-flash-001".to_string(),
+            model: "gemini-3.8-flash".to_string(),
             prompt: "prompt".to_string(),
         }
     }

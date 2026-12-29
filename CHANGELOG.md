@@ -55,6 +55,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `ModelInfo::retirement_date` returns the announced shutdown date.
 - Leave the default sampling options out for Gemini 3.5 Flash-Lite, Gemini
   Helium and Gemini Nano Banana 3, which refuse or ignore them.
+- Examples, API samples and `vertex-test` use the SDK's default model instead of
+  `gemini-2.0-flash-001` and `gemini-2.5-flash`, which are shut down.
+  `vertex-test test-gemini2-flash` is now `test-default-model`; the old name
+  still works.
 
 ### Changed
 

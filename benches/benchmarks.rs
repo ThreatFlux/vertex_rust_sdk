@@ -155,7 +155,7 @@ fn bench_url_construction(c: &mut Criterion) {
 
     let project_id = "test-project";
     let location = "us-central1";
-    let model = "gemini-2.0-flash-001";
+    let model = "gemini-3.8-flash";
 
     group.bench_function("generate_content_url", |b| {
         b.iter(|| {

@@ -157,7 +157,7 @@ async fn test_generate_content() {
 
     let request = GenerateContentRequest::new("What is 2 + 2?").with_generation_config(config);
 
-    let response = client.generate_content("gemini-2.0-flash-001", &request).await;
+    let response = client.generate_content("gemini-3.8-flash", &request).await;
     assert!(response.is_ok());
 
     let response = response.unwrap();
@@ -177,7 +177,7 @@ async fn test_count_tokens() {
         .expect("Failed to create client");
 
     let request = CountTokensRequest::new("Hello world");
-    let response = client.count_tokens("gemini-2.0-flash-001", &request).await;
+    let response = client.count_tokens("gemini-3.8-flash", &request).await;
 
     assert!(response.is_ok());
     let response = response.unwrap();
@@ -201,7 +201,7 @@ async fn test_count_tokens() {
 //         ChatMessage::user("What is the capital of France?"),
 //     ];
 //
-//     let response = client.chat("gemini-2.0-flash-001", messages).await;
+//     let response = client.chat("gemini-3.8-flash", messages).await;
 //     assert!(response.is_ok());
 //
 //     let response = response.unwrap();
@@ -229,7 +229,7 @@ async fn test_streaming_generation() {
 
     let request = GenerateContentRequest::new("Count from 1 to 5").with_generation_config(config);
 
-    let stream = client.stream_generate_content("gemini-2.0-flash-001", &request).await;
+    let stream = client.stream_generate_content("gemini-3.8-flash", &request).await;
     assert!(stream.is_ok());
 
     let mut stream = stream.unwrap();

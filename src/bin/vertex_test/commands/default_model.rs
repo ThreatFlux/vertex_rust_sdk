@@ -4,12 +4,12 @@ use colored::Colorize;
 use threatflux_vertex_rust_sdk::api::generate::GenerateApi;
 use threatflux_vertex_rust_sdk::builders::ContentRequestBuilder;
 use threatflux_vertex_rust_sdk::client::VertexClient;
-use threatflux_vertex_rust_sdk::config::Config;
+use threatflux_vertex_rust_sdk::config::{Config, DEFAULT_MODEL};
 use threatflux_vertex_rust_sdk::models::ModelsApi;
 use threatflux_vertex_rust_sdk::types::Part;
 
 pub async fn run(prompt: String) -> Result<()> {
-    println!("{}", "Testing Gemini 2.0 Flash...".bold().cyan());
+    println!("{}", "Testing the default model...".bold().cyan());
     println!("Prompt: {}", prompt.italic());
     println!();
 
@@ -18,9 +18,9 @@ pub async fn run(prompt: String) -> Result<()> {
     let config = Config::from_env()?;
     let client = VertexClient::new(config).await?;
     let models_api = ModelsApi::new(&client);
-    let model_name = "gemini-2.0-flash-001";
+    let model_name = DEFAULT_MODEL;
 
-    spinner.set_message("Checking if gemini-2.0-flash is available...");
+    spinner.set_message("Checking if the model is available...");
 
     match models_api.get_model(model_name).await {
         Ok(model_info) => {
@@ -75,7 +75,7 @@ pub async fn run(prompt: String) -> Result<()> {
 
     spinner.finish_and_clear();
 
-    println!("{}", "Gemini 2.0 Flash Response:".bold().green());
+    println!("{}", format!("{model_name} response:").bold().green());
     println!("{}", "─".repeat(50));
 
     if let Some(candidate) = response.candidates.first() {

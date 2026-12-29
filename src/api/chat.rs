@@ -35,7 +35,7 @@ impl VertexClient {
     ///     ChatMessage::user("What is the capital of France?"),
     /// ];
     ///
-    /// let response = client.chat_impl("gemini-2.0-flash-001", messages).await?;
+    /// let response = client.chat_impl("gemini-3.8-flash", messages).await?;
     /// println!("Response: {}", response);
     /// # Ok(())
     /// # }
@@ -87,7 +87,7 @@ impl VertexClient {
     ///     ..Default::default()
     /// };
     ///
-    /// let response = client.chat_with_context("gemini-2.0-flash-001", &mut conversation, &config).await?;
+    /// let response = client.chat_with_context("gemini-3.8-flash", &mut conversation, &config).await?;
     /// conversation.add_assistant_message(&response);
     ///
     /// println!("Assistant: {}", response);

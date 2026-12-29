@@ -82,7 +82,7 @@ impl ModelDescriptor {
         &self.publisher
     }
 
-    /// Model identifier (e.g., `gemini-2.0-flash-001`).
+    /// Model identifier (e.g., `gemini-3.8-flash`).
     #[must_use]
     pub fn model(&self) -> &str {
         &self.model
