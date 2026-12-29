@@ -14,6 +14,8 @@ const EVENTS: &str = r#"event: interaction.created
 data: {"event_type":"interaction.created","event_id":"e1","interaction":{"id":"i 1","status":"in_progress"}}
 
 event: step.delta
+data:
+
 data: {"event_type":"step.delta","event_id":"e2","index":0,"delta":{"type":"text","text":"Hé"}}
 
 event: interaction.completed

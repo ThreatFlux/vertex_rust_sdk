@@ -47,6 +47,7 @@ pub mod claude;
 pub mod client;
 pub mod config;
 pub mod error;
+mod float;
 mod int64;
 pub mod media;
 pub mod model_descriptor;

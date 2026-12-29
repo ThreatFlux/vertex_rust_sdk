@@ -316,21 +316,13 @@ impl VertexClient {
         let url = self.build_url_for_endpoint(&context.endpoint, &path);
 
         let response = self.make_authenticated_request(&url, request).await?;
+        let status = response.status();
         let response_text = response.text().await?;
-
-        serde_json::from_str::<EmbeddingResponse>(&response_text).map_or_else(
-            |_| {
-                serde_json::from_str::<crate::error::ApiError>(&response_text).map_or_else(
-                    |_| {
-                        Err(VertexError::generic(format!(
-                            "Failed to parse embedding response: {response_text}"
-                        )))
-                    },
-                    |api_error| Err(VertexError::from(api_error)),
-                )
-            },
-            Ok,
-        )
+        if !status.is_success() {
+            return Err(serde_json::from_str::<crate::error::ApiError>(&response_text)
+                .map_or_else(|_| VertexError::http(status.as_u16(), response_text), Into::into));
+        }
+        Ok(serde_json::from_str(&response_text)?)
     }
 
     /// Embed one multimodal input using Gemini Embedding 2.

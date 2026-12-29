@@ -87,7 +87,6 @@ impl VertexClient {
     /// };
     ///
     /// let response = client.chat_with_context("gemini-3.8-flash", &mut conversation, &config).await?;
-    /// conversation.add_assistant_message(&response);
     ///
     /// println!("Assistant: {}", response);
     /// # Ok(())

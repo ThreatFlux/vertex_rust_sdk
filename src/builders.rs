@@ -155,7 +155,7 @@ impl ContentRequestBuilder {
         self
     }
 
-    /// Attach request metadata that will be forwarded to the model.
+    /// Attach request metadata, which stays local and is not sent.
     pub fn metadata(mut self, metadata: RequestMetadata) -> Self {
         if metadata.is_empty() {
             self.metadata = None;

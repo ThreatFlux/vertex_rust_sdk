@@ -164,6 +164,7 @@ async fn interaction_events(response: Response) -> Result<InteractionStream> {
         .take_while(|event| {
             future::ready(!matches!(event, Ok(event) if event.data.trim() == "[DONE]"))
         })
+        .filter(|event| future::ready(!matches!(event, Ok(event) if event.data.trim().is_empty())))
         .map(|event| {
             let event = event.map_err(|err| VertexError::streaming(err.to_string()))?;
             Ok(serde_json::from_str(&event.data)?)

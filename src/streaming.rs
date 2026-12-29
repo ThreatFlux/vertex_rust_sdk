@@ -1,6 +1,6 @@
 //! Server-Sent Events (SSE) streaming support
 
-use crate::error::{Result, VertexError};
+use crate::error::{ApiError, Result, VertexError};
 use crate::models::{GenerateContentSegment, StreamingResponse};
 use crate::streaming_support::SsePayloadParser;
 use futures_util::stream::{Stream, StreamExt};
@@ -78,6 +78,9 @@ impl SseParser {
         match serde_json::from_str::<T>(&data_payload) {
             Ok(response) => Ok(Some(response)),
             Err(e) => {
+                if let Ok(error) = serde_json::from_str::<ApiError>(&data_payload) {
+                    return Err(error.into());
+                }
                 // The payload can hold private model output, so only log the error.
                 log::warn!("Failed to parse {} bytes of SSE data: {e}", data_payload.len());
                 Err(VertexError::streaming(format!("Failed to parse streaming response: {e}")))
@@ -241,6 +244,14 @@ mod tests {
 
         let response = result.unwrap();
         assert_eq!(response.text(), Some("Hello".to_string()));
+    }
+
+    #[test]
+    fn an_error_in_the_stream_keeps_its_message() {
+        let chunk = r#"data: {"error":{"code":503,"message":"The model is overloaded.","status":"UNAVAILABLE"}}"#;
+        let error = SseParser::new().parse_chunk(chunk).unwrap_err();
+        assert!(matches!(&error, VertexError::Api { code, .. } if code == "UNAVAILABLE"));
+        assert!(error.to_string().contains("The model is overloaded."));
     }
 
     #[test]

@@ -117,6 +117,7 @@ pub struct LogprobsCandidate {
     /// ID of the token.
     pub token_id: i32,
     /// Log probability of the token.
+    #[serde(deserialize_with = "crate::float::required")]
     pub log_probability: f32,
 }
 
@@ -211,6 +212,7 @@ pub struct Candidate {
     /// Average log probability of the output tokens.
     #[serde(rename = "avgLogprobs")]
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::float::optional")]
     pub avg_logprobs: Option<f64>,
     /// Log probabilities of the output tokens.
     #[serde(rename = "logprobsResult")]
