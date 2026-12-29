@@ -138,6 +138,13 @@ async fn a_full_model_name_decides_where_its_cache_goes() {
         &json!({"name": name, "model": model}),
     )
     .await;
+    // After a timeout, the cache can be found where the request went.
+    let list = get(
+        &mut server,
+        &format!("/v1/{parent}/cachedContents?pageSize=5&pageToken=a%2Bb"),
+        &json!({"cachedContents": [{"name": name}]}),
+    )
+    .await;
     // A bare ID in a request for the same model means the same place.
     let generate = post(
         &mut server,
@@ -153,7 +160,10 @@ async fn a_full_model_name_decides_where_its_cache_goes() {
     let cache = client.cache().create_cache(content).await.unwrap();
     let request = GenerateContentRequest::new("Hi").with_cached_content(cache.cache_id().unwrap());
     client.generate_content(&model, &request).await.unwrap();
+    let found = client.cache().list_caches_for_model(&model, Some(5), Some("a+b")).await.unwrap();
+    assert_eq!(found.cached_contents[0].name, cache.name);
     create.assert_async().await;
+    list.assert_async().await;
     generate.assert_async().await;
 }
 

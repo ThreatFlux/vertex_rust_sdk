@@ -19,7 +19,8 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   implement `Default`; end struct literals with `..Default::default()`.
 - Read cache resources as Vertex returns them, without the input-only contents.
 - Cache methods accept full resource names as well as IDs, `list_caches_in`
-  lists another location, and page tokens are encoded.
+  lists another location, `list_caches_for_model` lists the place where a
+  model's caches go, also in another project, and page tokens are encoded.
 - Send `updateMask=expireTime` when an update sets an expiry time.
 - Expand a bare cache ID in a generation request to the full name that Vertex
   requires.

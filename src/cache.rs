@@ -347,7 +347,9 @@ impl<'a> CacheApi<'a> {
     ///
     /// The request is sent once, without retries, because every cache is billed
     /// until it expires. After a timeout, look for the cache with
-    /// [`Self::list_caches_in`] in that location before you try again.
+    /// [`Self::list_caches_for_model`] and the same model before you try again.
+    /// The other list methods can miss it, because they see only the client's
+    /// own project.
     ///
     /// # Errors
     ///
@@ -359,13 +361,8 @@ impl<'a> CacheApi<'a> {
                 "A cache needs the model it is for. Set it with CachedContent::with_model.",
             )
         })?;
-        let descriptor = ModelDescriptor::parse(model)?;
-        let context = self.client.model_request_context(&descriptor);
-        let url = self.client.build_url_for_endpoint(
-            &context.endpoint,
-            &format!("/v1/{}/cachedContents", context.parent()),
-        );
-        cached_content.model = Some(context.resource_path);
+        let (url, model) = self.collection_of_model(model)?;
+        cached_content.model = Some(model);
 
         let request = CreateCachedContentRequest::new(cached_content);
         // A second POST could store, and bill, a second cache.
@@ -419,7 +416,28 @@ impl<'a> CacheApi<'a> {
         self.list_caches_in(self.client.location(), page_size, page_token).await
     }
 
-    /// List cached contents in another location, such as `global`
+    /// List cached contents where [`Self::create_cache`] puts those for a model
+    ///
+    /// This uses the project and location of a full model name, and otherwise the
+    /// location that serves the model. The list also holds caches of other
+    /// models there.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the model name is invalid, the list request fails or
+    /// the response cannot be parsed successfully.
+    pub async fn list_caches_for_model(
+        &self,
+        model: &str,
+        page_size: Option<i32>,
+        page_token: Option<&str>,
+    ) -> Result<ListCachedContentsResponse> {
+        let (url, _) = self.collection_of_model(model)?;
+        self.list(&url, page_size, page_token).await
+    }
+
+    /// List cached contents of the client's project in another location, such as
+    /// `global`
     ///
     /// # Errors
     ///
@@ -432,7 +450,16 @@ impl<'a> CacheApi<'a> {
         page_token: Option<&str>,
     ) -> Result<ListCachedContentsResponse> {
         let url = self.client.collection_url("v1", location, "cachedContents")?;
-        let url = with_page_query(&url, page_size, page_token)?;
+        self.list(&url, page_size, page_token).await
+    }
+
+    async fn list(
+        &self,
+        url: &str,
+        page_size: Option<i32>,
+        page_token: Option<&str>,
+    ) -> Result<ListCachedContentsResponse> {
+        let url = with_page_query(url, page_size, page_token)?;
         let response = self.client.make_authenticated_get_request(&url).await?;
         decode(response, "list caches").await
     }
@@ -470,6 +497,14 @@ impl<'a> CacheApi<'a> {
             .map_err(VertexError::Request)?;
 
         decode(response, &format!("update cache {cache_id}")).await
+    }
+
+    /// The URL of the caches for a model, and the model's full name.
+    fn collection_of_model(&self, model: &str) -> Result<(String, String)> {
+        let context = self.client.model_request_context(&ModelDescriptor::parse(model)?);
+        let path = format!("/v1/{}/cachedContents", context.parent());
+        let url = self.client.build_url_for_endpoint(&context.endpoint, &path);
+        Ok((url, context.resource_path))
     }
 
     fn cache_url(&self, cache: &str) -> Result<String> {

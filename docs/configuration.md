@@ -267,9 +267,16 @@ Automatic retries occur only when the service returns one of these statuses:
 
 Prediction calls, new interactions, caches, batch jobs and tuning jobs, deletions
 and cache updates are sent only once, whatever the status, so that a retry cannot
-start a second billable job or repeat a change. After a timeout, look for a new
-job or cache with `list_in` or `list_caches_in` in the location where it was to
-start, because the plain `list` methods see only the primary region. No call follows a redirect.
+start a second billable job or repeat a change. After a timeout, look for the
+new resource before you try again:
+
+- A job runs in the client's project. Call `list_in` with the location where it
+  was to start, because `list` sees only the primary region.
+- A cache goes to the project and location of its model. Call
+  `list_caches_for_model` with the same model, because the other list methods see
+  only the client's project.
+
+No call follows a redirect.
 
 `max_retries` counts retries after the initial request. A value of `0` disables
 automatic retries. Numeric `Retry-After` seconds are honored. Otherwise delays
