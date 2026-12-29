@@ -70,7 +70,9 @@ These sources are not supported, and loading such a file returns an error:
 
 A federation file names the addresses that receive tokens. Load only files from
 a source you trust. The addresses that receive credentials must use HTTPS, except
-on the local machine.
+on the local machine. A subject token can also come from a link-local address over
+HTTP, because Azure's metadata server has no HTTPS. Sign-in requests follow no
+redirects.
 
 ### Local gcloud behavior
 

@@ -34,7 +34,8 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   `Tool::google_search_with` sets excluded domains, phishing protection and
   search types.
 - Read grounding metadata from the candidate, where Vertex puts it, and the
-  nested sources, segments and scores inside it. The existing accessors and the
+  nested sources, segments and scores inside it. With several candidates, the
+  response's own accessors describe the first one, like `text()`. The existing accessors and the
   flat `uri`, `title`, `content` and `text` fields are filled from them.
 - Deprecate `with_grounding`, `with_google_search_no_attribution` and
   `Tool::google_search_with_config`. Vertex has no attribution option, so they
@@ -53,6 +54,9 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   used to send most Claude models to `global` even when you named `us-east5`,
   which now fails for models that this region does not serve. Configurations that
   an earlier release wrote to a file hold that value.
+- **Breaking:** a full model name, `projects/*/locations/*/publishers/*/models/*`,
+  keeps its project and location. They used to be replaced by those of the client
+  without notice, so a request or a cache could go to another place.
 - Send Gemini generation models that the SDK does not know to `global`, except
   Gemini 2.5 and older, live and embedding models.
 - Add Gemini 4 Hydrogen and Neon, Gemini Helium, Gemini Nano Banana 3, Gemini
@@ -219,7 +223,10 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   for a token, as other Google Cloud clients do. The two can be signed in with
   different accounts, so a file that does not work is an error.
 - Concurrent calls share one token renewal, and a token that is still valid
-  outlives a failed one. Sign-in requests time out after 30 seconds.
+  outlives a failed one. Sign-in requests time out after 30 seconds
+  and follow no redirects.
+- **Breaking:** a service account key whose `token_uri` does not use HTTPS is
+  refused, except on the local machine.
 - `CredentialFileAuth` and `ApplicationDefaultCredentials` name the quota project
   of the file, or `GOOGLE_CLOUD_QUOTA_PROJECT`, in `x-goog-user-project`. A
   custom provider can return one from the new `AuthProvider::quota_project`.

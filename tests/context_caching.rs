@@ -115,3 +115,39 @@ async fn lists_encode_page_tokens_and_updates_name_the_changed_field() {
     list.assert_async().await;
     update.assert_async().await;
 }
+
+#[tokio::test]
+async fn a_full_model_name_decides_where_its_cache_goes() {
+    let mut server = Server::new_async().await;
+    let parent = "projects/other-project/locations/europe-west4";
+    let model = format!("{parent}/publishers/google/models/gemini-3.8-flash");
+    let name = format!("{parent}/cachedContents/456");
+    let create = post(
+        &mut server,
+        &format!("/v1/{parent}/cachedContents"),
+        json!({
+            "model": model,
+            "contents": [{"role": "user", "parts": [{"text": "A long guide"}]}],
+            "ttl": "3600s"
+        }),
+        &json!({"name": name, "model": model}),
+    )
+    .await;
+    // A bare ID in a request for the same model means the same place.
+    let generate = post(
+        &mut server,
+        &format!("/v1/{model}:generateContent"),
+        json!({"contents": [{"role": "user", "parts": [{"text": "Hi"}]}], "generationConfig": {"maxOutputTokens": 2048}, "cachedContent": name}),
+        &json!({"candidates": [{"content": {"role": "model", "parts": [{"text": "Hi"}]}}]}),
+    )
+    .await;
+
+    // The client itself is set up for another project and `us-central1`.
+    let client = client(&server).await;
+    let content = CachedContent::from_text("A long guide").with_model(model.as_str());
+    let cache = client.cache().create_cache(content).await.unwrap();
+    let request = GenerateContentRequest::new("Hi").with_cached_content(cache.cache_id().unwrap());
+    client.generate_content(&model, &request).await.unwrap();
+    create.assert_async().await;
+    generate.assert_async().await;
+}

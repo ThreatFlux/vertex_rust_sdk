@@ -63,9 +63,9 @@ The implementation lives primarily in [`src/client.rs`](../src/client.rs),
 
 Publisher inference is a convenience, not validation against a live provider
 catalog. Use an explicit publisher path when inference would be ambiguous.
-Full resource input currently discards its project and location; the client
-rebuilds them from configuration and model-specific routing. It must not be
-treated as preserving the supplied resource identity or location constraint.
+A full resource path keeps its project and location, whatever the client is
+configured with. For any other form, the client takes them from its configuration
+and model-specific routing.
 
 `ModelsApi::list_models`, `list_models_for_publisher`, `get_model`, and
 `list_locations` make service-backed requests. By contrast,

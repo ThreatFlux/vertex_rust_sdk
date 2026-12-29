@@ -241,8 +241,8 @@ impl VertexClient {
     ///
     /// The configuration is addressed by project, location, and model. This
     /// client uses the location that it sends the model's requests to, which
-    /// can differ from [`Self::location`]. A project or location inside a full
-    /// model name is ignored, as in other calls. Google does not document that a
+    /// can differ from [`Self::location`]. The project and location of a full
+    /// model name come first, as in other calls. Google does not document that a
     /// configuration applies in other locations, so set it with a client for
     /// each location that you use.
     ///

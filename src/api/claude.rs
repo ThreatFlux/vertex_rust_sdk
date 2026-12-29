@@ -143,7 +143,7 @@ impl VertexClient {
             fields.insert("model".to_string(), effective_model_name(&descriptor).into());
         }
 
-        let counter = ModelDescriptor::new("anthropic", "count-tokens");
+        let counter = descriptor.sibling("count-tokens");
         let context = self.model_request_context(&counter);
         let path = format!("/v1/{}:rawPredict", context.resource_path);
         let url = self.build_url_for_endpoint(&context.endpoint, &path);

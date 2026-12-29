@@ -489,6 +489,12 @@ impl<'a> BatchJobsApi<'a> {
         }
         let descriptor = ModelDescriptor::parse(model)?;
         let context = self.client.model_request_context(&descriptor);
+        let project = self.client.project_id();
+        if !context.parent().starts_with(&format!("projects/{project}/")) {
+            return Err(VertexError::configuration(format!(
+                "A batch job runs in the client's project {project}, but the model names another: {model}"
+            )));
+        }
         Ok((context.location().to_string(), context.relative_path))
     }
 

@@ -3,18 +3,19 @@ use crate::error::VertexError;
 
 /// Represents a Vertex AI model reference including its publisher.
 ///
-/// A tuned model has no publisher path. It is called by the full name of the
-/// endpoint that serves it, which also fixes its project and location.
+/// A full resource name also fixes the project and location of the model. A
+/// tuned model always goes by such a name, that of the endpoint that serves it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelDescriptor {
     publisher: String,
     model: String,
-    endpoint: Option<EndpointParent>,
+    scope: Option<Scope>,
+    is_endpoint: bool,
 }
 
-/// The project and location that an endpoint belongs to.
+/// The project and location that a full resource name starts with.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct EndpointParent {
+struct Scope {
     project: String,
     location: String,
 }
@@ -23,7 +24,7 @@ impl ModelDescriptor {
     /// Create a new descriptor from publisher and model name.
     #[must_use]
     pub fn new<P: Into<String>, M: Into<String>>(publisher: P, model: M) -> Self {
-        Self { publisher: publisher.into(), model: model.into(), endpoint: None }
+        Self { publisher: publisher.into(), model: model.into(), scope: None, is_endpoint: false }
     }
 
     /// Parse a model string into a descriptor.
@@ -39,7 +40,8 @@ impl ModelDescriptor {
     /// # Errors
     ///
     /// Returns an error when the provided model identifier is empty or does not
-    /// match a supported format. The registry name of a tuned model,
+    /// match a supported format, or holds a project or location that is not
+    /// valid. The registry name of a tuned model,
     /// `projects/{project}/locations/{location}/models/{model}`, is refused,
     /// because only its endpoint answers requests.
     pub fn parse(model: &str) -> Result<Self, VertexError> {
@@ -48,10 +50,15 @@ impl ModelDescriptor {
             return Err(VertexError::configuration("Model name cannot be empty"));
         }
 
-        if let Some(idx) = trimmed.find("/publishers/") {
-            // Strip leading project/locations prefix if present
-            let publisher_segment = &trimmed[idx + 1..];
-            return Self::parse(publisher_segment);
+        if let Some((parent, path)) = trimmed.split_once("/publishers/") {
+            let descriptor = Self::parse_publisher_path(&format!("publishers/{path}"))?;
+            if parent.is_empty() {
+                return Ok(descriptor);
+            }
+            let name = format!("{parent}/publishers/{}", descriptor.publisher);
+            let ResourceName { project, location, .. } = ResourceName::parse(&name, "publishers")?;
+            let scope = Scope { project: project.to_string(), location: location.to_string() };
+            return Ok(Self { scope: Some(scope), ..descriptor });
         }
 
         if trimmed.starts_with("projects/") {
@@ -87,7 +94,7 @@ impl ModelDescriptor {
     /// or `endpoints/{endpoint}` for a tuned model.
     #[must_use]
     pub fn relative_path(&self) -> String {
-        if self.endpoint.is_some() {
+        if self.is_endpoint {
             format!("endpoints/{}", self.model)
         } else {
             format!("publishers/{}/models/{}", self.publisher, self.model)
@@ -96,20 +103,24 @@ impl ModelDescriptor {
 
     /// Returns the full resource path `projects/{project}/locations/{location}/publishers/{publisher}/models/{model}`.
     ///
-    /// A tuned model keeps the project and location of its endpoint.
+    /// A model that was given by its full name keeps its project and location.
     #[must_use]
     pub fn resource_path(&self, project: &str, location: &str) -> String {
-        let (project, location) = self.endpoint.as_ref().map_or((project, location), |parent| {
+        let (project, location) = self.scope.as_ref().map_or((project, location), |parent| {
             (parent.project.as_str(), parent.location.as_str())
         });
         format!("projects/{}/locations/{}/{}", project, location, self.relative_path())
     }
 
-    /// Location of the endpoint that serves a tuned model. `None` for a
-    /// publisher model.
+    /// Location that a full resource name gives. `None` for a shorter name.
     #[must_use]
-    pub fn endpoint_location(&self) -> Option<&str> {
-        self.endpoint.as_ref().map(|parent| parent.location.as_str())
+    pub fn location(&self) -> Option<&str> {
+        self.scope.as_ref().map(|scope| scope.location.as_str())
+    }
+
+    /// Another model ID of the same publisher, project, and location.
+    pub(crate) fn sibling<M: Into<String>>(&self, model: M) -> Self {
+        Self { model: model.into(), ..self.clone() }
     }
 
     /// Publisher identifier (e.g., `google`, `anthropic`).
@@ -129,9 +140,8 @@ impl ModelDescriptor {
 
     fn parse_endpoint(name: &str) -> Result<Self, VertexError> {
         let ResourceName { project, location, id } = ResourceName::parse(name, "endpoints")?;
-        let endpoint =
-            EndpointParent { project: project.to_string(), location: location.to_string() };
-        Ok(Self { endpoint: Some(endpoint), ..Self::new("google", id) })
+        let scope = Scope { project: project.to_string(), location: location.to_string() };
+        Ok(Self { scope: Some(scope), is_endpoint: true, ..Self::new("google", id) })
     }
 
     fn parse_publisher_path(path: &str) -> Result<Self, VertexError> {
@@ -193,6 +203,10 @@ mod tests {
             descriptor.relative_path(),
             "publishers/anthropic/models/claude-sonnet-4-5@20250929"
         );
+        assert_eq!(descriptor.location(), Some("us"));
+        assert!(descriptor
+            .resource_path("other", "global")
+            .starts_with("projects/demo/locations/us/publishers/anthropic/"));
     }
 
     #[test]
@@ -200,7 +214,7 @@ mod tests {
         let name = "projects/123/locations/europe-west4/endpoints/456";
         let descriptor = ModelDescriptor::parse(name).unwrap();
         assert_eq!(descriptor.model(), "456");
-        assert_eq!(descriptor.endpoint_location(), Some("europe-west4"));
+        assert_eq!(descriptor.location(), Some("europe-west4"));
         assert_eq!(descriptor.relative_path(), "endpoints/456");
         assert_eq!(descriptor.resource_path("other", "global"), name);
         for refused in [
@@ -209,6 +223,8 @@ mod tests {
             "projects/123/locations/europe-west4/endpoints/456:predict",
             "projects/123/locations/evil.example%2F/endpoints/456",
             "projects/../locations/europe-west4/endpoints/456",
+            "projects/../locations/europe-west4/publishers/google/models/gemini-3.8-flash",
+            "locations/europe-west4/publishers/google/models/gemini-3.8-flash",
         ] {
             assert!(ModelDescriptor::parse(refused).is_err(), "{refused}");
         }

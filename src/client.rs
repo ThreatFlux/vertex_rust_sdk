@@ -183,22 +183,17 @@ impl VertexClient {
         &self,
         descriptor: &ModelDescriptor,
     ) -> ModelRequestContext {
-        // A tuned model lives in one place, so its name decides where to call it.
-        if let Some(location) = descriptor.endpoint_location() {
-            return ModelRequestContext {
-                endpoint: self.endpoint_for_location(location),
-                resource_path: descriptor.resource_path(self.project_id(), location),
-                relative_path: descriptor.relative_path(),
-            };
+        let model = descriptor.sibling(effective_model_name(descriptor));
+        // A full resource name decides where to call the model.
+        let location = descriptor.location().map_or_else(
+            || self.location_for_model(model.publisher(), model.model()),
+            ToString::to_string,
+        );
+        ModelRequestContext {
+            endpoint: self.endpoint_for_location(&location),
+            resource_path: model.resource_path(self.project_id(), &location),
+            relative_path: model.relative_path(),
         }
-        let model_name = effective_model_name(descriptor);
-        let location = self.location_for_model(descriptor.publisher(), &model_name);
-        let relative_path = format!("publishers/{}/models/{}", descriptor.publisher(), model_name);
-        let endpoint = self.endpoint_for_location(&location);
-        let resource_path =
-            format!("projects/{}/locations/{}/{}", self.project_id(), location, relative_path);
-
-        ModelRequestContext { endpoint, resource_path, relative_path }
     }
 
     /// Expose the computed endpoint/location for debugging and logging.
@@ -690,6 +685,20 @@ mod tests {
         VertexClient::with_config_and_auth_provider(config, Box::new(TestAuthProvider))
             .await
             .expect("vertex client")
+    }
+
+    #[tokio::test]
+    async fn a_full_model_name_keeps_its_project_and_location() {
+        let client = build_test_client().await;
+        for name in [
+            "projects/other/locations/europe-west4/publishers/google/models/gemini-3.8-flash",
+            "projects/example.com:other/locations/us-east5/publishers/anthropic/models/claude-sonnet-4-6",
+        ] {
+            let context = client.context_for_model(&ModelDescriptor::parse(name).unwrap());
+            assert_eq!(context.resource_path, name);
+            let location = name.split('/').nth(3).unwrap();
+            assert_eq!(context.endpoint, format!("https://{location}-aiplatform.googleapis.com"));
+        }
     }
 
     #[tokio::test]
