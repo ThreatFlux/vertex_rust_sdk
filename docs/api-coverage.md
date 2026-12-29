@@ -43,7 +43,6 @@ guide](2.0-migration.md) lists the breaking changes.
 | Media request helpers | `media`, inline/file data types | Generation endpoints | MIME classification and typed multimodal request parts |
 | Command-line applications | `vertex`, `vertex-chat`, `vertex-test` | Multiple | Available with the `cli` Cargo feature |
 
-
 The implementation lives primarily in [`src/client.rs`](../src/client.rs),
 [`src/api/`](../src/api/), [`src/cache.rs`](../src/cache.rs), and
 [`src/claude/`](../src/claude/). Public re-exports are defined in
