@@ -7,6 +7,7 @@ use reqwest::{redirect::Policy, Client};
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::future::Future;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -432,11 +433,12 @@ impl ApplicationDefaultCredentials {
     ///
     /// Propagates errors encountered while initializing the HTTP client.
     pub async fn new() -> Result<Self> {
-        let file = match credential_file::well_known_file().filter(|path| path.is_file()) {
-            Some(path) => {
-                let file = CredentialFileAuth::from_file(path).await;
-                Some(file.map_err(|error| format!("{error:#}")))
-            }
+        let file = match credential_file::well_known_file() {
+            Some(path) => match CredentialFileAuth::from_file(path).await {
+                // Only a file that is not there leaves the choice to the next source.
+                Err(error) if is_missing(&error) => None,
+                file => Some(file.map_err(|error| format!("{error:#}"))),
+            },
             None => None,
         };
         Ok(Self {
@@ -506,6 +508,12 @@ impl ApplicationDefaultCredentials {
              or run gcloud auth application-default login."
         )
     }
+}
+
+fn is_missing(error: &anyhow::Error) -> bool {
+    let error = error.root_cause().downcast_ref::<std::io::Error>();
+    error
+        .is_some_and(|error| matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
 }
 
 #[async_trait]
@@ -712,6 +720,46 @@ mod tests {
         env::set_var("GOOGLE_ACCESS_TOKEN", "token-two");
         let second = adc.get_token().await.unwrap();
         assert_eq!(second, "token-one");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unreadable_file_is_an_error_and_no_other_source_is_asked() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _guard = ENV_LOCK.lock().await;
+        reset_env();
+        let directory = tempfile::tempdir().unwrap();
+        // A gcloud CLI that is signed in, and tells when it is asked.
+        let asked = directory.path().join("asked");
+        let gcloud = directory.path().join("gcloud");
+        let script = format!("#!/bin/sh\n: > '{}'\necho other-account\n", asked.display());
+        std::fs::write(&gcloud, script).unwrap();
+        std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = env::var_os("PATH").unwrap_or_default();
+        env::set_var("PATH", directory.path());
+        env::set_var("CLOUDSDK_CONFIG", directory.path());
+
+        // Without a file, the CLI is the next source.
+        let adc = ApplicationDefaultCredentials::new().await.unwrap();
+        let missing = adc.get_token().await;
+        let asked_without_file = std::fs::remove_file(&asked).is_ok();
+
+        let file = directory.path().join("application_default_credentials.json");
+        std::fs::create_dir(&file).unwrap();
+        let adc = ApplicationDefaultCredentials::new().await.unwrap();
+        let unreadable = adc.get_token().await;
+        env::set_var("GOOGLE_ACCESS_TOKEN", "env-token");
+        let explicit = adc.get_token().await;
+        env::set_var("PATH", path);
+        reset_env();
+
+        assert_eq!(missing.unwrap(), "other-account");
+        assert!(asked_without_file);
+        let error = format!("{:#}", unreadable.unwrap_err());
+        assert!(error.contains("application_default_credentials.json"), "{error}");
+        assert!(!asked.exists(), "the gcloud CLI was asked");
+        assert_eq!(explicit.unwrap(), "env-token");
     }
 
     #[tokio::test]
