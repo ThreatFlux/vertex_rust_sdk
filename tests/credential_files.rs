@@ -231,6 +231,38 @@ async fn a_workforce_sign_in_keeps_the_new_refresh_token() {
 }
 
 #[tokio::test]
+async fn a_new_refresh_token_survives_a_caller_that_stops_waiting() {
+    let mut server = Server::new_async().await;
+    let reply = |new: &str| {
+        json!({"access_token": format!("before-{new}"), "token_type": "Bearer",
+               "expires_in": 3600, "refresh_token": new})
+        .to_string()
+    };
+    let slow = reply("two");
+    let first = server
+        .mock("POST", "/token")
+        .match_body(field("refresh_token", "refresh"))
+        .with_chunked_body(move |writer| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            writer.write_all(slow.as_bytes())
+        })
+        .create_async()
+        .await;
+    let second = server
+        .mock("POST", "/token")
+        .match_body(field("refresh_token", "two"))
+        .with_body(reply("three"))
+        .create_async()
+        .await;
+    let auth = load(&authorized_user(&server)).await.unwrap();
+    let impatient = std::time::Duration::from_millis(100);
+    assert!(tokio::time::timeout(impatient, auth.get_token()).await.is_err());
+    assert_eq!(auth.get_token().await.unwrap(), "before-three");
+    first.assert_async().await;
+    second.assert_async().await;
+}
+
+#[tokio::test]
 async fn unsupported_files_say_why() {
     let external = |url: &str, source: Value| {
         json!({
@@ -252,6 +284,14 @@ async fn unsupported_files_say_why() {
                 json!({"url": "http://id.example.com/token", "headers": {"Authorization": "x"}}),
             ),
             "HTTPS",
+        ),
+        (external(sts, json!({"file": "/t", "format": {"type": "json"}})), "subject_token_field"),
+        (external(sts, json!({"file": "/t", "format": {"type": "JSON"}})), "format JSON is not"),
+        (json!({"type": "authorized_user", "universe_domain": "example.com"}), "for example.com"),
+        (
+            json!({"type": "impersonated_service_account",
+                   "source_credentials": {"universe_domain": "example.com"}}),
+            "for example.com",
         ),
         (external("http://sts.example.com/token", json!({"file": "/token"})), "HTTPS"),
         (json!({"type": "gdch_service_account"}), "gdch_service_account is not supported"),

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context, Result};
 use async_trait::async_trait;
@@ -11,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::fs;
-use tokio::sync::RwLock;
+use tokio::sync::Mutex;
 
 use super::{
     http_client, AuthProvider, CachedToken, ServiceAccountAuth, TokenCache, TokenResponse,
@@ -45,9 +46,12 @@ pub struct CredentialFileAuth {
 
 enum Source {
     ServiceAccount(Box<ServiceAccountAuth>),
-    Refresh { grant: RefreshGrant, rotated: RwLock<Option<String>> },
+    Refresh { grant: RefreshGrant, rotated: Rotated },
     External(Box<ExternalAccount>),
 }
+
+/// The refresh token that replaced the one in the file.
+type Rotated = Arc<Mutex<Option<String>>>;
 
 /// A refresh token of a Google user or of a federated workforce user.
 #[derive(Deserialize)]
@@ -141,17 +145,20 @@ impl CredentialFileAuth {
     /// # Errors
     ///
     /// Returns an error when the content is not a credential file, when its
-    /// type or its token source is not supported, or when it sends tokens to
-    /// an address without HTTPS.
+    /// type or its token source is not supported, when it sends tokens to an
+    /// address without HTTPS, or when it is for a cloud other than Google Cloud.
     pub async fn from_json(json: &str) -> Result<Self> {
         let file: Value = serde_json::from_str(json).context("Credential file is not JSON")?;
-        let quota_project = env_quota_project()
-            .or_else(|| file["quota_project_id"].as_str().map(ToString::to_string));
+        check_universe(file["universe_domain"].as_str())?;
+        let file_quota_project = file["quota_project_id"].as_str().filter(|id| !id.is_empty());
+        let quota_project =
+            env_quota_project().or_else(|| file_quota_project.map(ToString::to_string));
 
         let (source, impersonation) = if file["type"] == "impersonated_service_account" {
             let Some(source_file) = file.get("source_credentials") else {
                 bail!("Impersonated credentials have no source_credentials");
             };
+            check_universe(source_file["universe_domain"].as_str())?;
             let (source, None) = read_source(source_file).await? else {
                 bail!("Impersonation through another impersonated account is not supported");
             };
@@ -188,13 +195,11 @@ impl CredentialFileAuth {
         }
     }
 
-    async fn refresh_grant(
-        &self,
-        grant: &RefreshGrant,
-        rotated: &RwLock<Option<String>>,
-    ) -> Result<CachedToken> {
-        let refresh_token =
-            rotated.read().await.clone().unwrap_or_else(|| grant.refresh_token.clone());
+    // The guard moves into the task, which holds it until it has the reply.
+    #[allow(clippy::significant_drop_tightening)]
+    async fn refresh_grant(&self, grant: &RefreshGrant, rotated: &Rotated) -> Result<CachedToken> {
+        let mut rotated = Arc::clone(rotated).lock_owned().await;
+        let refresh_token = rotated.clone().unwrap_or_else(|| grant.refresh_token.clone());
         let mut form =
             vec![("grant_type", "refresh_token"), ("refresh_token", refresh_token.as_str())];
         let mut request = self.client.post(&grant.token_url);
@@ -204,11 +209,18 @@ impl CredentialFileAuth {
             form.push(("client_id", &grant.client_id));
             form.push(("client_secret", &grant.client_secret));
         }
-        let mut response: TokenResponse = send(request.form(&form), "Token refresh").await?;
-        if let Some(refresh_token) = response.refresh_token.take() {
-            *rotated.write().await = Some(refresh_token);
-        }
-        response.into_cached()
+        let request = request.form(&form);
+        // The service may accept a refresh token only once. Its reply is kept
+        // even when the caller stops waiting, for example after a timeout.
+        let renewal = tokio::spawn(async move {
+            let mut response: TokenResponse = send(request, "Token refresh").await?;
+            if let Some(refresh_token) = response.refresh_token.take() {
+                *rotated = Some(refresh_token);
+            }
+            drop(rotated);
+            response.into_cached()
+        });
+        renewal.await.context("Token refresh stopped")?
     }
 
     /// Trade the identity provider's token for a Google one.
@@ -324,7 +336,7 @@ async fn read_source(file: &Value) -> Result<(Source, Option<Impersonation>)> {
 fn read_grant(file: &Value, basic_auth: bool) -> Result<Source> {
     let grant = RefreshGrant { basic_auth, ..parse(file)? };
     require_https(&grant.token_url)?;
-    Ok(Source::Refresh { grant, rotated: RwLock::new(None) })
+    Ok(Source::Refresh { grant, rotated: Rotated::default() })
 }
 
 fn read_federation(file: &Value) -> Result<Source> {
@@ -338,6 +350,12 @@ fn read_federation(file: &Value) -> Result<Source> {
     ] {
         ensure!(unsupported.is_none(), "{kind} credential sources are not supported");
     }
+    // With a wrong format, the whole file would go out as the token.
+    match (source.format.kind.as_deref(), &source.format.subject_token_field_name) {
+        (None | Some("text"), _) | (Some("json"), Some(_)) => {}
+        (Some("json"), None) => bail!("A JSON credential source needs subject_token_field_name"),
+        (Some(kind), _) => bail!("Credential source format {kind} is not supported"),
+    }
     match &source.url {
         Some(url) => require_private_source(url)?,
         None => ensure!(source.file.is_some(), "Credential source has no file or URL"),
@@ -347,6 +365,14 @@ fn read_federation(file: &Value) -> Result<Source> {
 
 fn parse<T: DeserializeOwned>(file: &Value) -> Result<T> {
     T::deserialize(file).context("Failed to parse credential file")
+}
+
+/// Credentials of another cloud must not go to Google's addresses.
+pub(super) fn check_universe(domain: Option<&str>) -> Result<()> {
+    match domain {
+        None | Some("" | "googleapis.com") => Ok(()),
+        Some(domain) => bail!("Credentials for {domain} are not supported"),
+    }
 }
 
 /// Credentials go to these addresses, so only this machine may skip HTTPS.
@@ -398,11 +424,13 @@ pub(super) fn env_quota_project() -> Option<String> {
 
 /// Where gcloud stores application default credentials.
 pub(super) fn well_known_file() -> Option<PathBuf> {
-    let directory = env::var_os("CLOUDSDK_CONFIG").map(PathBuf::from).or_else(|| {
+    // gcloud treats an empty variable as unset, too.
+    let configured = env::var_os("CLOUDSDK_CONFIG").filter(|directory| !directory.is_empty());
+    let directory = configured.map(PathBuf::from).or_else(|| {
         if cfg!(windows) {
             env::var_os("APPDATA").map(|data| PathBuf::from(data).join("gcloud"))
         } else {
-            env::var_os("HOME").map(|home| PathBuf::from(home).join(".config/gcloud"))
+            env::home_dir().map(|home| home.join(".config/gcloud"))
         }
     })?;
     Some(directory.join("application_default_credentials.json"))

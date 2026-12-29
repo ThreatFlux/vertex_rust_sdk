@@ -1,5 +1,5 @@
 use crate::Timestamp;
-use anyhow::{Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use async_trait::async_trait;
 use jiff::SignedDuration;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
@@ -19,7 +19,7 @@ mod credential_file;
 
 pub use credential_file::CredentialFileAuth;
 
-use credential_file::require_https;
+use credential_file::{check_universe, require_https};
 
 const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
@@ -143,11 +143,13 @@ impl TokenCache {
 /// A client for sign-in requests.
 ///
 /// They cannot hang, since every call waits for them. They follow no redirects,
-/// which could carry a credential to an address that nobody checked.
+/// which could carry a credential to an address that nobody checked, and use no
+/// proxy, because the metadata service and local addresses have no HTTPS.
 fn http_client() -> Result<Client> {
     Client::builder()
         .timeout(Duration::from_secs(30))
         .redirect(Policy::none())
+        .no_proxy()
         .build()
         .context("Failed to create the HTTP client for sign-in")
 }
@@ -166,6 +168,8 @@ struct ServiceAccountKey {
     token_uri: String,
     auth_provider_x509_cert_url: String,
     client_x509_cert_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    universe_domain: Option<String>,
 }
 
 /// JWT Claims for service account
@@ -313,11 +317,7 @@ impl ServiceAccountAuth {
         let key_data =
             fs::read_to_string(path).await.context("Failed to read service account key file")?;
 
-        let key: ServiceAccountKey =
-            serde_json::from_str(&key_data).context("Failed to parse service account key")?;
-        require_https(&key.token_uri)?;
-
-        Ok(Self { client: http_client()?, key, token: TokenCache::default() })
+        Self::from_json(&key_data).await
     }
 
     /// Create from service account key JSON string
@@ -325,13 +325,15 @@ impl ServiceAccountAuth {
     /// # Errors
     ///
     /// Returns an error when the JSON payload cannot be parsed into a service
-    /// account key, or when its token address does not use HTTPS.
+    /// account key, when its token address does not use HTTPS, or when it is
+    /// for a cloud other than Google Cloud.
     // Preserve the established async API even when the implementation is synchronous.
     #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn from_json(json: &str) -> Result<Self> {
         let key: ServiceAccountKey =
             serde_json::from_str(json).context("Failed to parse service account key")?;
         require_https(&key.token_uri)?;
+        check_universe(key.universe_domain.as_deref())?;
 
         Ok(Self { client: http_client()?, key, token: TokenCache::default() })
     }
@@ -456,7 +458,8 @@ impl ApplicationDefaultCredentials {
     /// Returns an error when none of the supported mechanisms produce a token.
     async fn fetch_token(&self) -> Result<CachedToken> {
         // Try environment variable first
-        if let Ok(token) = env::var("GOOGLE_ACCESS_TOKEN") {
+        let token = env::var("GOOGLE_ACCESS_TOKEN").ok();
+        if let Some(token) = token.filter(|token| !token.trim().is_empty()) {
             let token = TokenResponse::bearer(token).into_cached()?;
             self.file_in_use.store(false, Ordering::Relaxed);
             return Ok(token);
@@ -475,13 +478,8 @@ impl ApplicationDefaultCredentials {
         }
 
         // Try gcloud auth token
-        if let Ok(output) =
-            Command::new("gcloud").args(["auth", "print-access-token"]).output().await
-        {
-            if output.status.success() {
-                let token = String::from_utf8(output.stdout)?.trim().to_string();
-                return TokenResponse::bearer(token).into_cached();
-            }
+        if let Some(token) = gcloud_token().await? {
+            return TokenResponse::bearer(token).into_cached();
         }
 
         // Try metadata service (for GCE/Cloud Run/Cloud Functions)
@@ -508,6 +506,26 @@ impl ApplicationDefaultCredentials {
              or run gcloud auth application-default login."
         )
     }
+}
+
+/// The token of the gcloud CLI, or `None` when there is no CLI or nobody signed in.
+///
+/// Any other failure is an error, because the next source may be another account.
+async fn gcloud_token() -> Result<Option<String>> {
+    let command = Command::new("gcloud").args(["auth", "print-access-token"]).output().await;
+    let Ok(output) = command else {
+        return Ok(None);
+    };
+    if output.status.success() {
+        let token = String::from_utf8(output.stdout)?.trim().to_string();
+        ensure!(!token.is_empty(), "gcloud auth print-access-token returned no token");
+        return Ok(Some(token));
+    }
+    let error = String::from_utf8_lossy(&output.stderr);
+    if error.contains("do not currently have an active account") {
+        return Ok(None);
+    }
+    bail!("gcloud auth print-access-token failed: {}", error.trim())
 }
 
 fn is_missing(error: &anyhow::Error) -> bool {
@@ -553,7 +571,7 @@ pub async fn from_env() -> Result<Box<dyn AuthProvider>> {
     }
 
     // Try a credential file
-    if let Ok(path) = env::var("GOOGLE_APPLICATION_CREDENTIALS") {
+    if let Some(path) = env::var_os("GOOGLE_APPLICATION_CREDENTIALS") {
         return Ok(Box::new(CredentialFileAuth::from_file(path).await?));
     }
 
@@ -631,6 +649,7 @@ mod tests {
                 token_uri: format!("{}/token", server.url()),
                 auth_provider_x509_cert_url: String::new(),
                 client_x509_cert_url: String::new(),
+                universe_domain: None,
             };
             let auth =
                 ServiceAccountAuth::from_json(&serde_json::to_string(&key).unwrap()).await.unwrap();
@@ -720,6 +739,37 @@ mod tests {
         env::set_var("GOOGLE_ACCESS_TOKEN", "token-two");
         let second = adc.get_token().await.unwrap();
         assert_eq!(second, "token-one");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_gcloud_cli_that_fails_does_not_switch_the_account() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _guard = ENV_LOCK.lock().await;
+        reset_env();
+        let directory = tempfile::tempdir().unwrap();
+        let gcloud = directory.path().join("gcloud");
+        let path = env::var_os("PATH").unwrap_or_default();
+        env::set_var("PATH", directory.path());
+        let mut results = Vec::new();
+        for script in [
+            "echo 'Reauthentication failed' >&2; exit 1",
+            "exit 0",
+            "echo 'ERROR: You do not currently have an active account selected.' >&2; exit 1",
+            "echo cli-token",
+        ] {
+            std::fs::write(&gcloud, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o755)).unwrap();
+            results.push(gcloud_token().await.map_err(|error| error.to_string()));
+        }
+        std::fs::remove_file(&gcloud).unwrap();
+        results.push(gcloud_token().await.map_err(|error| error.to_string()));
+        env::set_var("PATH", path);
+
+        assert!(results[0].as_ref().unwrap_err().contains("Reauthentication failed"));
+        assert!(results[1].is_err());
+        assert_eq!(results[2..], [Ok(None), Ok(Some("cli-token".to_string())), Ok(None)]);
     }
 
     #[cfg(unix)]
@@ -819,12 +869,28 @@ mod tests {
         assert!(tokens.iter().all(|token| token.as_ref().unwrap() == "file-token"));
         assert_eq!(adc.quota_project().await.as_deref(), Some("billing-project"));
 
+        // Empty variables count as unset.
+        let home = directory.path().join("home");
+        std::fs::create_dir_all(home.join(".config/gcloud")).unwrap();
+        let name = "application_default_credentials.json";
+        std::fs::copy(directory.path().join(name), home.join(".config/gcloud").join(name)).unwrap();
+        env::set_var("CLOUDSDK_CONFIG", "");
+        env::set_var("GOOGLE_ACCESS_TOKEN", "");
+        if cfg!(unix) {
+            let previous = env::var_os("HOME").unwrap_or_default();
+            env::set_var("HOME", &home);
+            let adc = ApplicationDefaultCredentials::new().await.unwrap();
+            env::set_var("HOME", previous);
+            assert_eq!(adc.get_token().await.unwrap(), "file-token");
+        }
+        env::set_var("CLOUDSDK_CONFIG", directory.path());
+
         // A token from the environment does not belong to the file's project.
         env::set_var("GOOGLE_ACCESS_TOKEN", "env-token");
         let adc = from_env().await.unwrap();
         assert_eq!(adc.get_token().await.unwrap(), "env-token");
         assert_eq!(adc.quota_project().await, None);
-        refresh.assert_async().await;
+        refresh.expect(if cfg!(unix) { 2 } else { 1 }).assert_async().await;
 
         // Another source could belong to another account.
         env::remove_var("GOOGLE_ACCESS_TOKEN");
@@ -864,6 +930,7 @@ mod tests {
             token_uri: format!("{}{}", server.url(), token_path),
             auth_provider_x509_cert_url: String::new(),
             client_x509_cert_url: String::new(),
+            universe_domain: None,
         };
 
         let key_json =
