@@ -16,7 +16,7 @@ categories = ["api-bindings", "web-programming::http-client"]
 # HTTP Client
 reqwest = { version = "0.13.5", default-features = false, features = ["form", "json", "query", "rustls", "stream"] }
 # Async runtime
-tokio = { version = "1.55.0", features = ["full"] }
+tokio = { version = "1.55.1", features = ["full"] }
 tokio-stream = "0.1.19"
 # JSON serialization
 serde = { version = "1.0.230", features = ["derive"] }
@@ -39,7 +39,7 @@ futures = "0.3.34"
 futures-util = "0.3.34"
 # Additional utilities
 bytes = "1.12.2"
-async-trait = "0.1.92"
+async-trait = "0.1.95"
 base64 = "0.23.1"
 toml = "1.2.3"
 dotenvy = "0.15.7"
