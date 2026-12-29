@@ -74,6 +74,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `StreamEvent` are non-exhaustive. `Citation`, `ContentBlockDelta` and `Usage`
   have new fields and implement `Default`.
 
+### Gemini replies
+
+- A content part, code language or code outcome that the SDK does not know no
+  longer fails the whole reply. `Part` has variants for `toolCall` and
+  `toolResponse`, and keeps anything else in `Part::Other`. Code results without
+  output are read.
+- Recognize the finish reasons `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`,
+  `MALFORMED_FUNCTION_CALL`, `NO_IMAGE` and `IMAGE_PROHIBITED_CONTENT`, which the
+  SDK looked for under other names, and add seven newer ones.
+- `text()` joins all text parts of the first candidate instead of returning only
+  the first one.
+- **Breaking:** `Part`, `FinishReason`, `Language` and `Outcome` are
+  non-exhaustive. `ExecutableCode` and `CodeExecutionResult` have an `id` and
+  implement `Default`.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's

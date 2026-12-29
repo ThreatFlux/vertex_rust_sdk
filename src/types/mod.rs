@@ -15,7 +15,9 @@ pub use config::{GenerationConfig, ResponseModality, ThinkingConfig, ThinkingLev
 pub use content::{
     AnnotatedPart, Content, FileData, InlineData, Part, SpeechMetadata, ThinkingPart,
 };
-pub use function_calling::{FunctionCall, FunctionDeclaration, FunctionResponse};
+pub use function_calling::{
+    FunctionCall, FunctionDeclaration, FunctionResponse, ToolCall, ToolResponse,
+};
 pub use grounding::{
     GoogleSearchTool, GoogleSearchTypes, GroundingChunk, GroundingConfig, GroundingMetadata,
     GroundingSegment, GroundingSupport, ImageSource, MapsSource, RetrievedContext,

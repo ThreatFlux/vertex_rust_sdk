@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::code_execution::{CodeExecutionResult, ExecutableCode, Language, Outcome};
-use super::function_calling::{FunctionCall, FunctionResponse};
+use super::function_calling::{FunctionCall, FunctionResponse, ToolCall, ToolResponse};
 
 /// Thinking content from models with thinking mode enabled.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -11,8 +11,12 @@ pub struct ThinkingPart {
 }
 
 /// Content part - can be text, file data, function call, code execution, or thinking.
+///
+/// Reading a reply never fails because of a part that this version does not
+/// know. Such a part is kept in [`Self::Other`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum Part {
     /// A content part with Vertex thought or speech metadata.
     Annotated(AnnotatedPart),
@@ -61,6 +65,21 @@ pub enum Part {
         #[serde(rename = "thought")]
         thought: String,
     },
+
+    /// Call to a tool that Google runs.
+    ToolCall {
+        #[serde(rename = "toolCall")]
+        tool_call: ToolCall,
+    },
+
+    /// Output of a tool that Google runs.
+    ToolResponse {
+        #[serde(rename = "toolResponse")]
+        tool_response: ToolResponse,
+    },
+
+    /// Any other part, as its complete JSON object.
+    Other(serde_json::Value),
 }
 
 impl Part {
@@ -87,13 +106,15 @@ impl Part {
     /// Create an executable code part.
     #[must_use]
     pub const fn executable_code(language: Language, code: String) -> Self {
-        Self::ExecutableCode { executable_code: ExecutableCode { language, code } }
+        Self::ExecutableCode { executable_code: ExecutableCode { id: None, language, code } }
     }
 
     /// Create a code execution result part.
     #[must_use]
     pub const fn code_execution_result(outcome: Outcome, output: String) -> Self {
-        Self::CodeExecutionResult { code_execution_result: CodeExecutionResult { outcome, output } }
+        Self::CodeExecutionResult {
+            code_execution_result: CodeExecutionResult { id: None, outcome, output },
+        }
     }
 
     /// Create a thinking part.

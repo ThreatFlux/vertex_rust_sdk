@@ -37,3 +37,36 @@ pub struct FunctionDeclaration {
     pub description: String,
     pub parameters: serde_json::Value,
 }
+
+/// Call to a tool that Google runs, such as Google Search.
+///
+/// Replies hold these when the request sets
+/// `includeServerSideToolInvocations`. Send them back unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCall {
+    /// ID that the matching [`ToolResponse`] refers to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Kind of tool, such as `GOOGLE_SEARCH_WEB`.
+    #[serde(default)]
+    pub tool_type: String,
+    /// Arguments of the call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args: Option<serde_json::Value>,
+}
+
+/// Output of a tool that Google runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolResponse {
+    /// ID of the matching [`ToolCall`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Kind of tool, such as `GOOGLE_SEARCH_WEB`.
+    #[serde(default)]
+    pub tool_type: String,
+    /// Output of the tool.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response: Option<serde_json::Value>,
+}

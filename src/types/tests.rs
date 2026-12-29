@@ -357,3 +357,57 @@ fn test_google_search_tool() {
         serde_json::json!({"googleSearchRetrieval": {}})
     );
 }
+
+#[test]
+fn finish_reasons_use_the_names_that_vertex_sends() {
+    for (name, reason) in [
+        ("BLOCKLIST", FinishReason::Blocklist),
+        ("PROHIBITED_CONTENT", FinishReason::ProhibitedContent),
+        ("IMAGE_PROHIBITED_CONTENT", FinishReason::ImageProhibitedContent),
+        ("NO_IMAGE", FinishReason::NoImage),
+        ("SPII", FinishReason::SensitivePersonallyIdentifiableInformation),
+        ("MALFORMED_FUNCTION_CALL", FinishReason::MalformedFunctionCall),
+        ("MODEL_ARMOR", FinishReason::ModelArmor),
+        ("IMAGE_SAFETY", FinishReason::ImageSafety),
+        ("IMAGE_RECITATION", FinishReason::ImageRecitation),
+        ("IMAGE_OTHER", FinishReason::ImageOther),
+        ("UNEXPECTED_TOOL_CALL", FinishReason::UnexpectedToolCall),
+        ("MALFORMED_RESPONSE", FinishReason::MalformedResponse),
+        ("TOO_MANY_TOOL_CALLS", FinishReason::TooManyToolCalls),
+    ] {
+        assert_eq!(serde_json::from_value::<FinishReason>(name.into()).unwrap(), reason);
+        assert_eq!(serde_json::to_value(&reason).unwrap(), name);
+    }
+    // Values that earlier releases wrote can still be read.
+    let old: FinishReason = serde_json::from_str("\"FINISH_REASON_SPII\"").unwrap();
+    assert_eq!(old, FinishReason::SensitivePersonallyIdentifiableInformation);
+    let new: FinishReason = serde_json::from_str("\"BRAND_NEW\"").unwrap();
+    assert_eq!(new, FinishReason::Unknown);
+}
+
+#[test]
+fn one_unknown_part_does_not_fail_a_reply() {
+    let parts = serde_json::json!([
+        {"toolCall": {"id": "t1", "toolType": "GOOGLE_SEARCH_WEB", "args": {"queries": ["a"]}},
+            "thoughtSignature": "c2ln"},
+        {"toolResponse": {"id": "t1", "toolType": "GOOGLE_SEARCH_WEB", "response": {"ok": true}}},
+        {"executableCode": {"id": "c1", "language": "PYTHON", "code": "x = 1"}},
+        {"codeExecutionResult": {"id": "c1", "outcome": "OUTCOME_OK", "output": ""}},
+        {"brandNew": {"value": 1}},
+        {"thought": true, "text": "Hmm. "},
+        {"text": "It is "},
+        {"text": "sunny."}
+    ]);
+    let reply = serde_json::json!({"candidates": [{"content": {"role": "model", "parts": parts}}]});
+    let response: crate::GenerateContentResponse = serde_json::from_value(reply).unwrap();
+    let content = &response.candidates[0].content;
+    assert!(matches!(&content.parts[4], Part::Other(part) if part["brandNew"]["value"] == 1));
+    assert!(matches!(
+        content.parts[0].payload(),
+        Some(Part::ToolCall { tool_call }) if tool_call.tool_type == "GOOGLE_SEARCH_WEB"
+    ));
+    assert_eq!(content.parts[0].thought_signature(), Some("c2ln"));
+    assert_eq!(response.text().as_deref(), Some("It is sunny."));
+    // The parts can be sent back as they came.
+    assert_eq!(serde_json::to_value(&content.parts).unwrap(), parts);
+}

@@ -285,11 +285,11 @@ impl TryFrom<GenerationResponseWire> for GenerateContentResponse {
 
 impl GenerateContentResponse {
     /// Get the text from the first candidate, if available
+    ///
+    /// Joins all of its text parts and leaves thinking out.
     #[must_use]
     pub fn text(&self) -> Option<String> {
-        self.candidates.first().and_then(|candidate| {
-            candidate.content.parts.iter().find_map(Part::as_text).map(str::to_owned)
-        })
+        self.candidates.first().and_then(Candidate::text)
     }
 
     /// Parse the response text as JSON
@@ -430,9 +430,7 @@ impl GenerateContentResponse {
     /// Get text content excluding thinking parts
     #[must_use]
     pub fn text_without_thinking(&self) -> Option<String> {
-        self.candidates.first().and_then(|candidate| {
-            candidate.content.parts.iter().find_map(Part::as_text).map(str::to_owned)
-        })
+        self.text()
     }
 
     /// Get combined thinking and text content with clear separation
@@ -569,11 +567,11 @@ impl TryFrom<GenerationResponseWire> for StreamingResponse {
 
 impl StreamingResponse {
     /// Get the text from the first candidate, if available
+    ///
+    /// Joins all of its text parts and leaves thinking out.
     #[must_use]
     pub fn text(&self) -> Option<String> {
-        self.candidates.first().and_then(|candidate| {
-            candidate.content.parts.iter().find_map(Part::as_text).map(str::to_owned)
-        })
+        self.candidates.first().and_then(Candidate::text)
     }
 
     /// Get all executable code from the first candidate

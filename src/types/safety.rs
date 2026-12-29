@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::content::Content;
+use super::content::{Content, Part};
 use super::grounding::GroundingMetadata;
 
 /// Safety rating returned with model output.
@@ -20,7 +20,8 @@ pub struct SafetySetting {
 }
 
 /// Finish reason for generation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum FinishReason {
     #[serde(rename = "FINISH_REASON_UNSPECIFIED")]
     Unspecified,
@@ -35,18 +36,35 @@ pub enum FinishReason {
     Safety,
     #[serde(rename = "RECITATION")]
     Recitation,
-    #[serde(rename = "FINISH_REASON_BLOCKLIST")]
+    #[serde(rename = "BLOCKLIST", alias = "FINISH_REASON_BLOCKLIST")]
     Blocklist,
-    #[serde(rename = "FINISH_REASON_PROHIBITED_CONTENT")]
+    #[serde(rename = "PROHIBITED_CONTENT", alias = "FINISH_REASON_PROHIBITED_CONTENT")]
     ProhibitedContent,
-    #[serde(rename = "FINISH_REASON_IMAGE_PROHIBITED_CONTENT")]
+    #[serde(rename = "IMAGE_PROHIBITED_CONTENT", alias = "FINISH_REASON_IMAGE_PROHIBITED_CONTENT")]
     ImageProhibitedContent,
-    #[serde(rename = "FINISH_REASON_NO_IMAGE")]
+    #[serde(rename = "NO_IMAGE", alias = "FINISH_REASON_NO_IMAGE")]
     NoImage,
-    #[serde(rename = "FINISH_REASON_SPII")]
+    #[serde(rename = "SPII", alias = "FINISH_REASON_SPII")]
     SensitivePersonallyIdentifiableInformation,
-    #[serde(rename = "FINISH_REASON_MALFORMED_FUNCTION_CALL")]
+    #[serde(rename = "MALFORMED_FUNCTION_CALL", alias = "FINISH_REASON_MALFORMED_FUNCTION_CALL")]
     MalformedFunctionCall,
+    /// Model Armor blocked the response.
+    #[serde(rename = "MODEL_ARMOR")]
+    ModelArmor,
+    #[serde(rename = "IMAGE_SAFETY")]
+    ImageSafety,
+    #[serde(rename = "IMAGE_RECITATION")]
+    ImageRecitation,
+    /// Image generation stopped for another reason.
+    #[serde(rename = "IMAGE_OTHER")]
+    ImageOther,
+    /// The model called a tool that the request does not enable.
+    #[serde(rename = "UNEXPECTED_TOOL_CALL")]
+    UnexpectedToolCall,
+    #[serde(rename = "MALFORMED_RESPONSE")]
+    MalformedResponse,
+    #[serde(rename = "TOO_MANY_TOOL_CALLS")]
+    TooManyToolCalls,
     #[serde(rename = "OTHER")]
     Other,
     #[serde(other)]
@@ -70,4 +88,16 @@ pub struct Candidate {
     #[serde(rename = "groundingMetadata")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grounding_metadata: Option<GroundingMetadata>,
+}
+
+impl Candidate {
+    /// Get the text of this candidate, if there is any
+    ///
+    /// Joins all of its text parts and leaves thinking out.
+    #[must_use]
+    pub fn text(&self) -> Option<String> {
+        let mut texts = self.content.parts.iter().filter_map(Part::as_text).peekable();
+        texts.peek()?;
+        Some(texts.collect())
+    }
 }
