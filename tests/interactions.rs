@@ -1,0 +1,100 @@
+//! Interactions API streaming, as the Vertex AI reference shows it.
+#![allow(clippy::significant_drop_tightening, reason = "The mock server must outlive its requests")]
+
+mod common;
+
+use common::{client, post};
+use futures_util::TryStreamExt;
+use mockito::{Matcher, Server};
+use serde_json::{json, Value};
+
+const PATH: &str = "/v1beta1/projects/test-project/locations/global/interactions";
+
+const EVENTS: &str = r#"event: interaction.created
+data: {"event_type":"interaction.created","event_id":"e1","interaction":{"id":"i 1","status":"in_progress"}}
+
+event: step.delta
+data: {"event_type":"step.delta","event_id":"e2","index":0,"delta":{"type":"text","text":"Hé"}}
+
+event: interaction.completed
+data: {"event_type":"interaction.completed","event_id":"e3","interaction":{"id":"i 1","status":"completed"}}
+
+data: [DONE]
+
+"#;
+
+#[tokio::test]
+async fn streams_a_new_interaction_and_resumes_it() {
+    let mut server = Server::new_async().await;
+    let create = server
+        .mock("POST", PATH)
+        .match_header("authorization", "Bearer test-token")
+        .match_body(Matcher::Json(
+            json!({"model": "gemini-3.8-flash", "input": "Hi", "stream": true}),
+        ))
+        .with_header("content-type", "text/event-stream")
+        .with_body(EVENTS)
+        .create_async()
+        .await;
+    let resume = server
+        .mock("GET", format!("{PATH}/i%201?stream=true&last_event_id=e2%2B").as_str())
+        .with_header("content-type", "text/event-stream")
+        .with_body(
+            EVENTS
+                .split_once("e2\"")
+                .map_or("", |(_, rest)| rest.split_once("\n\n").map_or("", |(_, rest)| rest)),
+        )
+        .create_async()
+        .await;
+
+    let client = client(&server).await;
+    let request = json!({"model": "gemini-3.8-flash", "input": "Hi"});
+    let events: Vec<Value> =
+        client.create_interaction_stream(&request).await.unwrap().try_collect().await.unwrap();
+    let kinds: Vec<_> = events.iter().map(|event| event["event_type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["interaction.created", "step.delta", "interaction.completed"]);
+    assert_eq!(events[1]["delta"]["text"], "Hé");
+
+    let id = events[0]["interaction"]["id"].as_str().unwrap();
+    let rest: Vec<Value> =
+        client.stream_interaction(id, Some("e2+")).await.unwrap().try_collect().await.unwrap();
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0]["interaction"]["status"], "completed");
+    create.assert_async().await;
+    resume.assert_async().await;
+}
+
+#[tokio::test]
+async fn cancels_and_deletes_an_interaction() {
+    let mut server = Server::new_async().await;
+    let cancel = post(
+        &mut server,
+        &format!("{PATH}/i1/cancel"),
+        json!({}),
+        &json!({"id": "i1", "status": "cancelled"}),
+    )
+    .await;
+    let delete = server
+        .mock("DELETE", format!("{PATH}/i1").as_str())
+        .match_header("authorization", "Bearer test-token")
+        .with_body("{}")
+        .create_async()
+        .await;
+    let missing = server
+        .mock("DELETE", format!("{PATH}/i2").as_str())
+        .with_status(404)
+        .with_body(
+            r#"{"error": {"code": 404, "message": "No such interaction", "status": "NOT_FOUND"}}"#,
+        )
+        .create_async()
+        .await;
+    let client = client(&server).await;
+    assert_eq!(client.cancel_interaction("i1").await.unwrap()["status"], "cancelled");
+    client.delete_interaction("i1").await.unwrap();
+    let error = client.delete_interaction("i2").await.unwrap_err();
+    assert!(error.to_string().contains("No such interaction"));
+    assert!(client.cancel_interaction("..").await.is_err());
+    for mock in [cancel, delete, missing] {
+        mock.assert_async().await;
+    }
+}

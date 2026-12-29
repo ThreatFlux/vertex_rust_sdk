@@ -1,10 +1,17 @@
 //! Gemini Enterprise Agent Platform Interactions API.
 
+use std::pin::Pin;
+
+use eventsource_stream::Eventsource;
+use futures_util::{future, Stream, StreamExt};
 use reqwest::{Response, Url};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::client::VertexClient;
 use crate::error::{ApiError, Result, VertexError};
+
+/// Events of an interaction, as JSON.
+pub type InteractionStream = Pin<Box<dyn Stream<Item = Result<Value>> + Send>>;
 
 impl VertexClient {
     /// Create a synchronous or background interaction.
@@ -18,26 +25,87 @@ impl VertexClient {
     ///
     /// # Errors
     ///
-    /// Returns an error for streaming requests or when authentication, the HTTP
-    /// call, or decoding the JSON response fails.
+    /// Returns an error for streaming requests, which
+    /// [`Self::create_interaction_stream`] takes, or when authentication, the
+    /// HTTP call, or decoding the JSON response fails.
     pub async fn create_interaction(&self, request: &Value) -> Result<Value> {
         if request.get("stream").and_then(Value::as_bool) == Some(true) {
             return Err(VertexError::configuration(
-                "create_interaction accepts synchronous and background requests",
+                "Use create_interaction_stream for streaming requests",
             ));
         }
 
-        // Creating an interaction may start a billable job. Send the POST once
-        // because the API does not expose an idempotency key for this operation.
-        let token = self.get_auth_token().await?;
-        let response = self
-            .http_client()
-            .post(self.interactions_url())
-            .bearer_auth(token)
-            .json(request)
-            .send()
-            .await?;
+        let response = self.post_interaction(request).await?;
         decode_interaction(response).await
+    }
+
+    /// Create an interaction and stream its events.
+    ///
+    /// Takes the same JSON body as [`Self::create_interaction`] and turns
+    /// streaming on. Each item is an event as JSON, whose `event_type` is
+    /// `interaction.created`, `interaction.status_update`, `step.start`,
+    /// `step.delta`, `step.stop`, `interaction.completed`, or `error`. Keep the
+    /// interaction's `id` and the last `event_id` to continue a broken stream
+    /// with [`Self::stream_interaction`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the body is not a JSON object, or when
+    /// authentication or the HTTP call fails.
+    pub async fn create_interaction_stream(&self, request: &Value) -> Result<InteractionStream> {
+        let mut request = request.clone();
+        request
+            .as_object_mut()
+            .ok_or_else(|| VertexError::configuration("Expected an Interactions JSON object"))?
+            .insert("stream".to_string(), Value::Bool(true));
+        interaction_events(self.post_interaction(&request).await?).await
+    }
+
+    /// Stream the events of an existing interaction.
+    ///
+    /// Pass the `event_id` of the last event you received to continue after it,
+    /// or `None` to start from the beginning.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid ID, or when authentication or the HTTP
+    /// call fails.
+    pub async fn stream_interaction(
+        &self,
+        id: &str,
+        last_event_id: Option<&str>,
+    ) -> Result<InteractionStream> {
+        let mut url = self.interaction_url(id, None)?;
+        url.query_pairs_mut().append_pair("stream", "true");
+        if let Some(event_id) = last_event_id {
+            url.query_pairs_mut().append_pair("last_event_id", event_id);
+        }
+        interaction_events(self.make_authenticated_get_request(url.as_str()).await?).await
+    }
+
+    /// Cancel a background interaction that is still running.
+    ///
+    /// Returns the interaction in its new state.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid ID, or when the HTTP call or JSON
+    /// decoding fails.
+    pub async fn cancel_interaction(&self, id: &str) -> Result<Value> {
+        let url = self.interaction_url(id, Some("cancel"))?;
+        let response = self.make_authenticated_request(url.as_str(), &json!({})).await?;
+        decode_interaction(response).await
+    }
+
+    /// Delete a stored interaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid ID, or when the HTTP call fails.
+    pub async fn delete_interaction(&self, id: &str) -> Result<()> {
+        let url = self.interaction_url(id, None)?;
+        let response = self.authorize(self.http_client().delete(url)).await?.send().await?;
+        check_interaction(response).await.map(drop)
     }
 
     /// Retrieve an interaction by the `id` returned when it was created.
@@ -50,19 +118,30 @@ impl VertexClient {
     /// Returns an error for an invalid ID or URL, or when the HTTP call or JSON
     /// decoding fails.
     pub async fn get_interaction(&self, id: &str) -> Result<Value> {
+        let url = self.interaction_url(id, None)?;
+        let response = self.make_authenticated_get_request(url.as_str()).await?;
+        decode_interaction(response).await
+    }
+
+    async fn post_interaction(&self, request: &Value) -> Result<Response> {
+        // Creating an interaction may start a billable job. Send the POST once
+        // because the API does not expose an idempotency key for this operation.
+        let post = self.http_client().post(self.interactions_url()).json(request);
+        Ok(self.authorize(post).await?.send().await?)
+    }
+
+    fn interaction_url(&self, id: &str, action: Option<&str>) -> Result<Url> {
         if matches!(id, "" | "." | "..") {
             return Err(VertexError::configuration("Invalid interaction ID"));
         }
-
         let mut url = Url::parse(&self.interactions_url()).map_err(|err| {
             VertexError::configuration(format!("Invalid interactions URL: {err}"))
         })?;
         url.path_segments_mut()
             .map_err(|()| VertexError::configuration("Interactions URL must have a base path"))?
-            .push(id);
-
-        let response = self.make_authenticated_get_request(url.as_str()).await?;
-        decode_interaction(response).await
+            .push(id)
+            .extend(action);
+        Ok(url)
     }
 
     fn interactions_url(&self) -> String {
@@ -77,12 +156,30 @@ impl VertexClient {
     }
 }
 
+async fn interaction_events(response: Response) -> Result<InteractionStream> {
+    let events = check_interaction(response)
+        .await?
+        .bytes_stream()
+        .eventsource()
+        .take_while(|event| {
+            future::ready(!matches!(event, Ok(event) if event.data.trim() == "[DONE]"))
+        })
+        .map(|event| {
+            let event = event.map_err(|err| VertexError::streaming(err.to_string()))?;
+            Ok(serde_json::from_str(&event.data)?)
+        });
+    Ok(Box::pin(events))
+}
+
 async fn decode_interaction(response: Response) -> Result<Value> {
+    check_interaction(response).await?.json().await.map_err(VertexError::Request)
+}
+
+async fn check_interaction(response: Response) -> Result<Response> {
     let status = response.status();
     if status.is_success() {
-        return response.json().await.map_err(VertexError::Request);
+        return Ok(response);
     }
-
     let body = response.text().await?;
     let error = serde_json::from_str::<ApiError>(&body)
         .map_or_else(|_| VertexError::http(status.as_u16(), body), VertexError::from);
@@ -93,7 +190,6 @@ async fn decode_interaction(response: Response) -> Result<Value> {
 mod tests {
     use async_trait::async_trait;
     use mockito::{Matcher, Server};
-    use serde_json::json;
 
     use super::*;
     use crate::auth::AuthProvider;

@@ -87,11 +87,9 @@ impl VertexClient {
                 let payload = payload.clone();
                 let extra_headers = extra_headers.clone();
                 async move {
-                    let token = self.get_auth_token().await?;
                     let mut request_builder = self
-                        .http_client()
-                        .post(&url)
-                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .authorize(self.http_client().post(&url))
+                        .await?
                         .header(header::CONTENT_TYPE, "application/json")
                         .header(header::ACCEPT, "text/event-stream");
 

@@ -156,6 +156,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Page tokens are encoded.
 - **Breaking:** `Model` has new fields and implements `Default`.
 
+### Interactions
+
+- `create_interaction_stream` streams a new interaction, `stream_interaction`
+  streams an existing one and can continue after the last event received,
+  `cancel_interaction` stops one that runs in the background, and
+  `delete_interaction` deletes a stored one.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's

@@ -117,11 +117,9 @@ impl VertexClient {
             .send_with_retry(|| {
                 let url = url.clone();
                 async move {
-                    let token = self.get_auth_token().await?;
                     let response = self
-                        .http_client()
-                        .post(&url)
-                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .authorize(self.http_client().post(&url))
+                        .await?
                         .header(header::CONTENT_TYPE, "application/json")
                         .header(header::ACCEPT, "text/event-stream")
                         .json(request)

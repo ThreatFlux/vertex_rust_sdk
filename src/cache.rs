@@ -389,13 +389,10 @@ impl<'a> CacheApi<'a> {
     /// with a non-success status.
     pub async fn delete_cache(&self, cache_id: &str) -> Result<()> {
         let url = self.cache_url(cache_id)?;
-        let token = self.client.get_auth_token().await?;
-
         let response = self
             .client
-            .http_client()
-            .delete(&url)
-            .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+            .authorize(self.client.http_client().delete(&url))
+            .await?
             .send()
             .await
             .map_err(VertexError::Request)?;
@@ -456,13 +453,10 @@ impl<'a> CacheApi<'a> {
             request => ("ttl", request),
         };
         let url = self.cache_url(cache_id)?;
-        let token = self.client.get_auth_token().await?;
-
         let response = self
             .client
-            .http_client()
-            .patch(&url)
-            .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+            .authorize(self.client.http_client().patch(&url))
+            .await?
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .query(&[("updateMask", mask)])
             .json(&body)

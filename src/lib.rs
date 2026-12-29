@@ -67,6 +67,7 @@ pub use api::embeddings::{
     EmbeddingsApi,
 };
 pub use api::generate::GenerateApi;
+pub use api::interactions::InteractionStream;
 pub use api::live::LiveSession;
 pub use api::models::{ListLocationsResponse, ListModelsResponse, Location, Model, ModelsApi};
 pub use auth::{

@@ -10,7 +10,7 @@ use crate::models::{
     StreamingResponse,
 };
 use futures_util::stream::Stream;
-use reqwest::{header, Client as HttpClient, Response, StatusCode};
+use reqwest::{header, Client as HttpClient, RequestBuilder, Response, StatusCode};
 use std::collections::HashMap;
 use std::pin::Pin;
 use tokio::time::{sleep, Duration};
@@ -282,6 +282,11 @@ impl VertexClient {
         crate::cache::CacheApi::new(self)
     }
 
+    /// Add the credentials to a request.
+    pub(crate) async fn authorize(&self, request: RequestBuilder) -> Result<RequestBuilder> {
+        Ok(request.bearer_auth(self.get_auth_token().await?))
+    }
+
     /// Get an authentication token
     pub(crate) async fn get_auth_token(&self) -> Result<String> {
         self.auth_provider
@@ -311,16 +316,9 @@ impl VertexClient {
             let url = url.clone();
             let extra_headers = extra_headers.to_vec();
             async move {
-                let token = self
-                    .auth_provider
-                    .get_token()
-                    .await
-                    .map_err(|e| VertexError::Authentication { message: e.to_string() })?;
-
                 let mut request_builder = self
-                    .http_client
-                    .post(&url)
-                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .authorize(self.http_client.post(&url))
+                    .await?
                     .header(header::CONTENT_TYPE, "application/json");
 
                 for (key, value) in &extra_headers {
@@ -342,16 +340,9 @@ impl VertexClient {
         self.send_with_retry(|| {
             let url = url.clone();
             async move {
-                let token = self
-                    .auth_provider
-                    .get_token()
-                    .await
-                    .map_err(|e| VertexError::Authentication { message: e.to_string() })?;
-
                 let response = self
-                    .http_client
-                    .get(&url)
-                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .authorize(self.http_client.get(&url))
+                    .await?
                     .header(header::CONTENT_TYPE, "application/json")
                     .send()
                     .await
