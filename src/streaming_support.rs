@@ -23,6 +23,8 @@ pub struct SseStreamState<P, T> {
     incomplete: Vec<u8>,
     /// Whether text has arrived, which can start with a byte order mark.
     started: bool,
+    /// Whether the last character was a CR, which a LF can follow.
+    after_cr: bool,
     _marker: std::marker::PhantomData<T>,
 }
 
@@ -38,6 +40,7 @@ impl<P, T> SseStreamState<P, T> {
             finished: false,
             incomplete: Vec::new(),
             started: false,
+            after_cr: false,
             _marker: std::marker::PhantomData,
         }
     }
@@ -75,7 +78,7 @@ impl<P, T> SseStreamState<P, T> {
             Some(Err(e)) => Err(VertexError::streaming(format!("Stream error: {e}"))),
             None => {
                 if !std::mem::take(&mut self.incomplete).is_empty() {
-                    self.buffer.push(char::REPLACEMENT_CHARACTER);
+                    self.push_text("\u{fffd}");
                 }
                 self.finished = true;
                 Ok(false)
@@ -104,22 +107,23 @@ impl<P, T> SseStreamState<P, T> {
     /// Move complete characters to the text buffer. A chunk can end in the
     /// middle of one.
     fn decode_buffered_bytes(&mut self) {
-        let mut bytes = self.incomplete.as_slice();
+        let received = std::mem::take(&mut self.incomplete);
+        let mut bytes = received.as_slice();
         loop {
             match std::str::from_utf8(bytes) {
                 Ok(text) => {
-                    self.buffer.push_str(text);
+                    self.push_text(text);
                     bytes = &[];
                     break;
                 }
                 Err(error) => {
                     let (valid, rest) = bytes.split_at(error.valid_up_to());
-                    self.buffer.push_str(&String::from_utf8_lossy(valid));
+                    self.push_text(&String::from_utf8_lossy(valid));
                     let Some(length) = error.error_len() else {
                         bytes = rest;
                         break;
                     };
-                    self.buffer.push(char::REPLACEMENT_CHARACTER);
+                    self.push_text("\u{fffd}");
                     bytes = &rest[length..];
                 }
             }
@@ -133,15 +137,25 @@ impl<P, T> SseStreamState<P, T> {
         }
     }
 
+    /// Add text with every line ending, which can be LF, CRLF or CR, as LF.
+    ///
+    /// A CR ends its line at once. If the LF of a CRLF follows, also in a later
+    /// chunk, it is dropped.
+    fn push_text(&mut self, text: &str) {
+        for character in text.chars() {
+            match character {
+                '\n' if self.after_cr => {}
+                '\r' => self.buffer.push('\n'),
+                _ => self.buffer.push(character),
+            }
+            self.after_cr = character == '\r';
+        }
+    }
+
     fn next_event(buffer: &mut String, finished: bool) -> Option<String> {
-        loop {
-            let boundary = ["\r\n\r\n", "\n\n"]
-                .into_iter()
-                .filter_map(|end| Some((buffer.find(end)?, end.len())))
-                .min();
-            let Some((index, length)) = boundary else { break };
+        while let Some(index) = buffer.find("\n\n") {
             let event = Self::clean_event(&buffer[..index]);
-            buffer.drain(..index + length);
+            buffer.drain(..index + 2);
             if event.is_some() {
                 return event;
             }
@@ -153,7 +167,7 @@ impl<P, T> SseStreamState<P, T> {
     }
 
     fn clean_event(event: &str) -> Option<String> {
-        let trimmed = event.trim_matches(|c| c == '\r' || c == '\n');
+        let trimmed = event.trim_matches('\n');
         if trimmed.is_empty() {
             return None;
         }
@@ -239,6 +253,29 @@ mod tests {
     async fn a_byte_order_mark_does_not_hide_the_first_event() {
         let chunks: Vec<&[u8]> = vec![b"\xef", b"\xbb\xbf", b"data: 1\n\n", b"\xef\xbb\xbf2"];
         assert_eq!(collect(chunks).await, ["data: 1", "\u{feff}2"]);
+    }
+
+    #[tokio::test]
+    async fn events_end_with_any_line_ending() {
+        let text =
+            b"data: 1\n\r\ndata: 2\r\n\ndata: 3\r\rdata: 4\r\n\r\nid: 5\rdata: 5\n\ndata: 6\r\n\r";
+        let expected = ["data: 1", "data: 2", "data: 3", "data: 4", "id: 5\ndata: 5", "data: 6"];
+        for split in 0..text.len() {
+            let (first, second) = text.split_at(split);
+            assert_eq!(collect(vec![first, second]).await, expected, "split at {split}");
+        }
+        assert_eq!(collect(text.chunks(1).collect()).await, expected);
+    }
+
+    #[tokio::test]
+    async fn an_event_does_not_wait_for_the_next_one() {
+        for end in ["\n\n", "\r\n\r\n", "\r\r", "\n\r\n", "\r\n\r"] {
+            let chunk = Ok(Bytes::from(format!("data: 1{end}")));
+            let mut state =
+                SseStreamState::new(Box::pin(stream::iter(vec![chunk])), PassthroughParser);
+            assert!(state.advance().await.unwrap());
+            assert_eq!(state.try_parsed_event().unwrap().as_deref(), Some("data: 1"), "{end:?}");
+        }
     }
 
     #[tokio::test]

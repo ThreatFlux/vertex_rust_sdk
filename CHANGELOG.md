@@ -134,6 +134,7 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 ### Streaming
 
 - Characters that a network chunk splits are no longer garbled.
+- Events can end with LF, CRLF or CR, also mixed and split between chunks.
 - Events that follow a comment or an empty event at the end of a stream are no
   longer lost.
 - A stream that starts with a byte order mark no longer panics in Interactions and

@@ -128,3 +128,28 @@ async fn interactions_stay_in_the_configured_location() {
     }
     create.assert_async().await;
 }
+
+#[tokio::test]
+async fn json_events_with_mixed_line_endings_arrive_separately() {
+    let mut server = Server::new_async().await;
+    let create = server
+        .mock("POST", PATH)
+        .with_chunked_body(|writer| {
+            // One CRLF is split between two chunks.
+            for chunk in ["data: {\"n\":1}\n\r", "\ndata: {\"n\":2}\r\n\r", "\ndata: {\"n\":3}\r\r"]
+            {
+                writer.write_all(chunk.as_bytes())?;
+                writer.flush()?;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Ok(())
+        })
+        .create_async()
+        .await;
+    let request = json!({"model": "gemini-3.8-flash", "input": "Hi"});
+    let client = client(&server).await;
+    let events: Vec<Value> =
+        client.create_interaction_stream(&request).await.unwrap().try_collect().await.unwrap();
+    assert_eq!(events, [json!({"n": 1}), json!({"n": 2}), json!({"n": 3})]);
+    create.assert_async().await;
+}
