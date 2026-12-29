@@ -11,10 +11,10 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::fs;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::RwLock;
 
 use super::{
-    current_token, needs_refresh, AuthProvider, CachedToken, ServiceAccountAuth, TokenResponse,
+    http_client, AuthProvider, CachedToken, ServiceAccountAuth, TokenCache, TokenResponse,
     CLOUD_PLATFORM_SCOPE,
 };
 use crate::Timestamp;
@@ -40,9 +40,7 @@ pub struct CredentialFileAuth {
     source: Source,
     impersonation: Option<Impersonation>,
     quota_project: Option<String>,
-    token: RwLock<Option<CachedToken>>,
-    /// Lets one caller refresh, because a refresh token may work only once.
-    refreshing: Mutex<()>,
+    token: TokenCache,
 }
 
 enum Source {
@@ -165,12 +163,11 @@ impl CredentialFileAuth {
             require_https(&impersonation.url)?;
         }
         Ok(Self {
-            client: Client::new(),
+            client: http_client(),
             source,
             impersonation,
             quota_project,
-            token: RwLock::new(None),
-            refreshing: Mutex::new(()),
+            token: TokenCache::default(),
         })
     }
 
@@ -289,19 +286,11 @@ impl CredentialFileAuth {
 impl AuthProvider for CredentialFileAuth {
     async fn get_token(&self) -> Result<String> {
         self.refresh_if_needed().await?;
-        current_token(&self.token).await
+        self.token.get().await
     }
 
     async fn refresh_if_needed(&self) -> Result<()> {
-        if !needs_refresh(&self.token).await {
-            return Ok(());
-        }
-        let _refreshing = self.refreshing.lock().await;
-        if needs_refresh(&self.token).await {
-            let token = self.fetch_token().await?;
-            *self.token.write().await = Some(token);
-        }
-        Ok(())
+        self.token.renew(self.fetch_token()).await
     }
 
     async fn quota_project(&self) -> Option<String> {

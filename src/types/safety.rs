@@ -117,7 +117,7 @@ pub struct LogprobsCandidate {
     /// ID of the token.
     pub token_id: i32,
     /// Log probability of the token.
-    #[serde(deserialize_with = "crate::float::required")]
+    #[serde(deserialize_with = "crate::float::single")]
     pub log_probability: f32,
 }
 

@@ -76,8 +76,8 @@ pub use api::interactions::InteractionStream;
 pub use api::live::LiveSession;
 pub use api::models::{ListLocationsResponse, ListModelsResponse, Location, Model, ModelsApi};
 pub use api::publisher_config::{
-    BigQueryDestination, ClaudeFeatureConfig, DataSharingProvider, InferenceEventLoggingConfig,
-    LoggingState, OperationError, PublisherModelConfig, PublisherModelConfigOperation,
+    ClaudeFeatureConfig, DataSharingProvider, InferenceEventLoggingConfig, LoggingState,
+    OperationError, PublisherModelConfig, PublisherModelConfigOperation,
     RequestResponseLoggingConfig,
 };
 pub use auth::{

@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::batch::BigQueryDestination;
 use crate::client::{check_path_segment, VertexClient};
 use crate::error::{ApiError, Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
@@ -131,18 +132,6 @@ impl RequestResponseLoggingConfig {
             ..Self::default()
         }
     }
-}
-
-/// `BigQuery` location to write to.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct BigQueryDestination {
-    /// `bq://project`, `bq://project.dataset` or `bq://project.dataset.table`.
-    ///
-    /// Vertex creates the dataset and table when only the project is given.
-    /// With a full table reference, the dataset must exist and the table must
-    /// not.
-    pub output_uri: String,
 }
 
 /// Logging of the `aiplatform.googleapis.com/inference_request` log.

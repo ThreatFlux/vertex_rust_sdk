@@ -23,9 +23,13 @@ pub fn optional<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<f64
     Option::<Float>::deserialize(deserializer)?.map(Float::value).transpose()
 }
 
+pub fn required<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    Float::deserialize(deserializer)?.value()
+}
+
 #[allow(clippy::cast_possible_truncation, reason = "The API type is a 32-bit float")]
-pub fn required<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
-    Ok(Float::deserialize(deserializer)?.value::<D::Error>()? as f32)
+pub fn single<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    Ok(required(deserializer)? as f32)
 }
 
 #[cfg(test)]

@@ -26,21 +26,6 @@ pub fn option<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>,
     Option::<Int64>::deserialize(deserializer)?.map(Int64::value).transpose()
 }
 
-/// Read a double, which may arrive as an `int64` string or as `"NaN"`.
-pub fn float<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Float {
-        Number(f64),
-        Text(String),
-    }
-
-    match Float::deserialize(deserializer)? {
-        Float::Number(number) => Ok(number),
-        Float::Text(text) => text.parse().map_err(serde::de::Error::custom),
-    }
-}
-
 pub fn list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<i64>, D::Error> {
     Vec::<Int64>::deserialize(deserializer)?.into_iter().map(Int64::value).collect()
 }

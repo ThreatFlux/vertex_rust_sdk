@@ -6,12 +6,13 @@ use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::env;
+use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::fs;
 use tokio::process::Command;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 mod credential_file;
 
@@ -77,16 +78,68 @@ struct CachedToken {
     expires_at: Timestamp,
 }
 
-/// Whether a cached token is missing or about to expire.
-async fn needs_refresh(token: &RwLock<Option<CachedToken>>) -> bool {
-    token.read().await.as_ref().is_none_or(|token| {
-        token.expires_at.duration_since(Timestamp::now()) <= SignedDuration::from_mins(5)
-    })
+/// Keeps a token and lets one caller at a time renew it.
+#[derive(Default)]
+struct TokenCache {
+    token: RwLock<Option<CachedToken>>,
+    /// Held during a renewal. Keeps when the last one failed, and why.
+    renewal: Mutex<Option<(Instant, String)>>,
 }
 
-async fn current_token(token: &RwLock<Option<CachedToken>>) -> Result<String> {
-    let token = token.read().await;
-    token.as_ref().map(|token| token.access_token.clone()).context("No token available")
+impl TokenCache {
+    /// Whether there is a token that lasts longer than the given time.
+    async fn outlasts(&self, margin: SignedDuration) -> bool {
+        self.token
+            .read()
+            .await
+            .as_ref()
+            .is_some_and(|token| token.expires_at.duration_since(Timestamp::now()) > margin)
+    }
+
+    async fn get(&self) -> Result<String> {
+        let token = self.token.read().await;
+        token.as_ref().map(|token| token.access_token.clone()).context("No token available")
+    }
+
+    /// Renew the token with `fetch` when it is missing or about to expire.
+    async fn renew(&self, fetch: impl Future<Output = Result<CachedToken>> + Send) -> Result<()> {
+        let margin = SignedDuration::from_mins(5);
+        if self.outlasts(margin).await {
+            return Ok(());
+        }
+        let asked = Instant::now();
+        let mut failure = self.renewal.lock().await;
+        if self.outlasts(margin).await {
+            return Ok(());
+        }
+        // Whoever waited for a renewal that failed shares its outcome.
+        let shared = failure.as_ref().filter(|(at, _)| *at >= asked);
+        let error = match shared {
+            Some((_, error)) => anyhow::anyhow!(error.clone()),
+            None => match fetch.await {
+                Ok(token) => {
+                    *failure = None;
+                    *self.token.write().await = Some(token);
+                    return Ok(());
+                }
+                Err(error) => {
+                    *failure = Some((Instant::now(), format!("{error:#}")));
+                    error
+                }
+            },
+        };
+        drop(failure);
+        if self.outlasts(SignedDuration::ZERO).await {
+            tracing::warn!("Could not renew a token that is about to expire: {error:#}");
+            return Ok(());
+        }
+        Err(error)
+    }
+}
+
+/// A client whose sign-in requests cannot hang, since every call waits for them.
+fn http_client() -> Client {
+    Client::builder().timeout(Duration::from_secs(30)).build().unwrap_or_default()
 }
 
 /// Service account key structure
@@ -119,7 +172,7 @@ struct Claims {
 /// Environment variable based authentication
 pub struct EnvAuth {
     client: Client,
-    token: Arc<RwLock<Option<CachedToken>>>,
+    token: TokenCache,
     private_key: String,
     client_email: String,
     #[allow(dead_code)]
@@ -150,8 +203,8 @@ impl EnvAuth {
         let project_id = env::var("VERTEX_PROJECT_ID").ok();
 
         Ok(Self {
-            client: Client::new(),
-            token: Arc::new(RwLock::new(None)),
+            client: http_client(),
+            token: TokenCache::default(),
             private_key,
             client_email,
             client_id,
@@ -219,17 +272,16 @@ impl EnvAuth {
 impl AuthProvider for EnvAuth {
     async fn get_token(&self) -> Result<String> {
         self.refresh_if_needed().await?;
-        current_token(&self.token).await
+        self.token.get().await
     }
 
     async fn refresh_if_needed(&self) -> Result<()> {
-        if needs_refresh(&self.token).await {
-            let jwt = self.generate_jwt()?;
-            let token_response = self.exchange_jwt_for_token(&jwt).await?;
-            *self.token.write().await = Some(token_response.into_cached()?);
-        }
-
-        Ok(())
+        self.token
+            .renew(async {
+                let jwt = self.generate_jwt()?;
+                self.exchange_jwt_for_token(&jwt).await?.into_cached()
+            })
+            .await
     }
 }
 
@@ -237,7 +289,7 @@ impl AuthProvider for EnvAuth {
 pub struct ServiceAccountAuth {
     client: Client,
     key: ServiceAccountKey,
-    token: Arc<RwLock<Option<CachedToken>>>,
+    token: TokenCache,
 }
 
 impl ServiceAccountAuth {
@@ -254,7 +306,7 @@ impl ServiceAccountAuth {
         let key: ServiceAccountKey =
             serde_json::from_str(&key_data).context("Failed to parse service account key")?;
 
-        Ok(Self { client: Client::new(), key, token: Arc::new(RwLock::new(None)) })
+        Ok(Self { client: http_client(), key, token: TokenCache::default() })
     }
 
     /// Create from service account key JSON string
@@ -269,11 +321,11 @@ impl ServiceAccountAuth {
         let key: ServiceAccountKey =
             serde_json::from_str(json).context("Failed to parse service account key")?;
 
-        Ok(Self { client: Client::new(), key, token: Arc::new(RwLock::new(None)) })
+        Ok(Self { client: http_client(), key, token: TokenCache::default() })
     }
 
     async fn expires_at(&self) -> Option<Timestamp> {
-        self.token.read().await.as_ref().map(|token| token.expires_at)
+        self.token.token.read().await.as_ref().map(|token| token.expires_at)
     }
 
     /// Generate JWT token
@@ -333,30 +385,31 @@ impl ServiceAccountAuth {
 impl AuthProvider for ServiceAccountAuth {
     async fn get_token(&self) -> Result<String> {
         self.refresh_if_needed().await?;
-        current_token(&self.token).await
+        self.token.get().await
     }
 
     async fn refresh_if_needed(&self) -> Result<()> {
-        if needs_refresh(&self.token).await {
-            let jwt = self.generate_jwt()?;
-            let token_response = self.exchange_jwt_for_token(&jwt).await?;
-            *self.token.write().await = Some(token_response.into_cached()?);
-        }
-
-        Ok(())
+        self.token
+            .renew(async {
+                let jwt = self.generate_jwt()?;
+                self.exchange_jwt_for_token(&jwt).await?.into_cached()
+            })
+            .await
     }
 }
 
 /// Application Default Credentials
 ///
-/// Takes the first of these that gives a token: `GOOGLE_ACCESS_TOKEN`, the file
-/// that `gcloud auth application-default login` writes, the account that the
-/// gcloud CLI is signed in with, and the metadata service of Google Cloud.
+/// Uses the first of these that is there: `GOOGLE_ACCESS_TOKEN`, the file that
+/// `gcloud auth application-default login` writes, the account that the gcloud
+/// CLI is signed in with, and the metadata service of Google Cloud. A file that
+/// does not work is an error, because the next source may be another account.
 pub struct ApplicationDefaultCredentials {
     client: Client,
-    file: Option<CredentialFileAuth>,
+    /// The loaded file, or why it cannot be used.
+    file: Option<std::result::Result<CredentialFileAuth, String>>,
     file_in_use: AtomicBool,
-    token: Arc<RwLock<Option<CachedToken>>>,
+    token: TokenCache,
 }
 
 impl ApplicationDefaultCredentials {
@@ -366,18 +419,18 @@ impl ApplicationDefaultCredentials {
     ///
     /// Propagates errors encountered while initializing the HTTP client.
     pub async fn new() -> Result<Self> {
-        let mut file = None;
-        if let Some(path) = credential_file::well_known_file().filter(|path| path.is_file()) {
-            match CredentialFileAuth::from_file(path).await {
-                Ok(auth) => file = Some(auth),
-                Err(error) => tracing::warn!("Skipping application default credentials: {error:#}"),
+        let file = match credential_file::well_known_file().filter(|path| path.is_file()) {
+            Some(path) => {
+                let file = CredentialFileAuth::from_file(path).await;
+                Some(file.map_err(|error| format!("{error:#}")))
             }
-        }
+            None => None,
+        };
         Ok(Self {
-            client: Client::new(),
+            client: http_client(),
             file,
             file_in_use: AtomicBool::new(false),
-            token: Arc::new(RwLock::new(None)),
+            token: TokenCache::default(),
         })
     }
 
@@ -396,7 +449,8 @@ impl ApplicationDefaultCredentials {
 
         // Try the application default credentials that gcloud stored
         if let Some(file) = &self.file {
-            // Falling through could switch to the account of someone else.
+            // Going on could switch to another account.
+            let file = file.as_ref().map_err(|error| anyhow::anyhow!(error.clone()))?;
             let token = file.fetch_token().await.context(
                 "Application default credentials failed. \
                  Run gcloud auth application-default login to renew them",
@@ -421,7 +475,7 @@ impl ApplicationDefaultCredentials {
             .client
             .get(metadata_url)
             .header("Metadata-Flavor", "Google")
-            .timeout(std::time::Duration::from_secs(2))
+            .timeout(Duration::from_secs(2))
             .send()
             .await
         {
@@ -445,21 +499,18 @@ impl ApplicationDefaultCredentials {
 impl AuthProvider for ApplicationDefaultCredentials {
     async fn get_token(&self) -> Result<String> {
         self.refresh_if_needed().await?;
-        current_token(&self.token).await
+        self.token.get().await
     }
 
     async fn refresh_if_needed(&self) -> Result<()> {
-        if needs_refresh(&self.token).await {
-            let token = self.fetch_token().await?;
-            *self.token.write().await = Some(token);
-        }
-
-        Ok(())
+        self.token.renew(self.fetch_token()).await
     }
 
     async fn quota_project(&self) -> Option<String> {
         match &self.file {
-            Some(file) if self.file_in_use.load(Ordering::Relaxed) => file.quota_project().await,
+            Some(Ok(file)) if self.file_in_use.load(Ordering::Relaxed) => {
+                file.quota_project().await
+            }
             _ => credential_file::env_quota_project(),
         }
     }
@@ -494,7 +545,6 @@ mod tests {
     use super::*;
     use mockito::Matcher;
     use std::sync::LazyLock;
-    use tokio::sync::Mutex;
 
     static ENV_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
@@ -507,6 +557,38 @@ mod tests {
         assert_eq!(token_expiration(now, 0).unwrap(), now);
         assert_eq!(token_expiration(now, -1).unwrap().as_second(), now.as_second() - 1);
         assert_eq!(token_expiration(now, 3600).unwrap().as_second(), now.as_second() + 3600);
+    }
+
+    #[tokio::test]
+    async fn a_token_outlives_a_failed_renewal() {
+        let cache = TokenCache::default();
+        let expiring = CachedToken {
+            access_token: "old".to_owned(),
+            expires_at: token_expiration(Timestamp::now(), 60).unwrap(),
+        };
+        cache.renew(async { Ok(expiring) }).await.unwrap();
+        cache.renew(async { anyhow::bail!("busy") }).await.unwrap();
+        assert_eq!(cache.get().await.unwrap(), "old");
+
+        let empty = TokenCache::default();
+        let error = empty.renew(async { anyhow::bail!("busy") }).await.unwrap_err();
+        assert_eq!(error.to_string(), "busy");
+    }
+
+    #[tokio::test]
+    async fn callers_share_a_failed_renewal() {
+        let cache = TokenCache::default();
+        let attempts = std::sync::atomic::AtomicU32::new(0);
+        let calls = (0..5).map(|_| {
+            cache.renew(async {
+                attempts.fetch_add(1, Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                anyhow::bail!("busy")
+            })
+        });
+        let results = futures_util::future::join_all(calls).await;
+        assert!(results.iter().all(Result::is_err));
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test]
@@ -531,7 +613,7 @@ mod tests {
             };
             let auth =
                 ServiceAccountAuth::from_json(&serde_json::to_string(&key).unwrap()).await.unwrap();
-            *auth.token.write().await = Some(CachedToken {
+            *auth.token.token.write().await = Some(CachedToken {
                 access_token: "fixture-old".to_owned(),
                 expires_at: Timestamp::now(),
             });
@@ -541,7 +623,10 @@ mod tests {
                 assert_eq!(auth.get_token().await.unwrap(), "fixture-new");
             } else {
                 assert!(result.is_err());
-                assert_eq!(auth.token.read().await.as_ref().unwrap().access_token, "fixture-old");
+                assert_eq!(
+                    auth.token.token.read().await.as_ref().unwrap().access_token,
+                    "fixture-old"
+                );
             }
             token_mock.assert_async().await;
             drop(auth);
@@ -641,7 +726,8 @@ mod tests {
         env::set_var("CLOUDSDK_CONFIG", directory.path());
 
         let adc = from_env().await.unwrap();
-        assert_eq!(adc.get_token().await.unwrap(), "file-token");
+        let tokens = futures_util::future::join_all((0..5).map(|_| adc.get_token())).await;
+        assert!(tokens.iter().all(|token| token.as_ref().unwrap() == "file-token"));
         assert_eq!(adc.quota_project().await.as_deref(), Some("billing-project"));
 
         // A token from the environment does not belong to the file's project.
@@ -650,6 +736,13 @@ mod tests {
         assert_eq!(adc.get_token().await.unwrap(), "env-token");
         assert_eq!(adc.quota_project().await, None);
         refresh.assert_async().await;
+
+        // Another source could belong to another account.
+        env::remove_var("GOOGLE_ACCESS_TOKEN");
+        let path = directory.path().join("application_default_credentials.json");
+        std::fs::write(path, r#"{"type": "gdch_service_account"}"#).unwrap();
+        let error = from_env().await.unwrap().get_token().await.unwrap_err();
+        assert!(format!("{error:#}").contains("gdch_service_account is not supported"));
         reset_env();
     }
 

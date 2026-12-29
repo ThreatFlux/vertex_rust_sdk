@@ -40,7 +40,7 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TuningJob {
-    /// Base model to tune, such as `gemini-3.8-flash`
+    /// Base model to tune. Not every model can be tuned.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_model: Option<String>,
     /// Tuned model to tune further
@@ -472,25 +472,25 @@ pub struct PreferenceOptimizationDataStats {
 #[serde(default)]
 pub struct DatasetDistribution {
     /// Sum of the values
-    #[serde(deserialize_with = "crate::int64::float")]
+    #[serde(deserialize_with = "crate::float::required")]
     pub sum: f64,
     /// Smallest value
-    #[serde(deserialize_with = "crate::int64::float")]
+    #[serde(deserialize_with = "crate::float::required")]
     pub min: f64,
     /// Largest value
-    #[serde(deserialize_with = "crate::int64::float")]
+    #[serde(deserialize_with = "crate::float::required")]
     pub max: f64,
     /// Mean of the values
-    #[serde(deserialize_with = "crate::int64::float")]
+    #[serde(deserialize_with = "crate::float::required")]
     pub mean: f64,
     /// Median of the values
-    #[serde(deserialize_with = "crate::int64::float")]
+    #[serde(deserialize_with = "crate::float::required")]
     pub median: f64,
     /// 5th percentile
-    #[serde(deserialize_with = "crate::int64::float")]
+    #[serde(deserialize_with = "crate::float::required")]
     pub p5: f64,
     /// 95th percentile
-    #[serde(deserialize_with = "crate::int64::float")]
+    #[serde(deserialize_with = "crate::float::required")]
     pub p95: f64,
     /// Bars of a histogram
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -502,13 +502,13 @@ pub struct DatasetDistribution {
 #[serde(default)]
 pub struct DistributionBucket {
     /// Number of values in the bar
-    #[serde(deserialize_with = "crate::int64::float")]
+    #[serde(deserialize_with = "crate::float::required")]
     pub count: f64,
     /// Lower bound
-    #[serde(deserialize_with = "crate::int64::float")]
+    #[serde(deserialize_with = "crate::float::required")]
     pub left: f64,
     /// Upper bound
-    #[serde(deserialize_with = "crate::int64::float")]
+    #[serde(deserialize_with = "crate::float::required")]
     pub right: f64,
 }
 

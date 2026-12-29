@@ -285,6 +285,9 @@ pub struct GcsDestination {
 #[serde(rename_all = "camelCase", default)]
 pub struct BigQueryDestination {
     /// `bq://project`, `bq://project.dataset`, or `bq://project.dataset.table`
+    ///
+    /// Vertex creates what the URI leaves out. A table that it names must not
+    /// exist yet, and its dataset must.
     pub output_uri: String,
 }
 
