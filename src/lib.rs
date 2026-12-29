@@ -74,7 +74,7 @@ pub use auth::{
 pub use builders::{ContentRequestBuilder, FunctionBuilder, TokenCountBuilder};
 pub use cache::{
     CacheApi, CacheUsageMetadata, CachedContent, CachedContentRef, CreateCachedContentRequest,
-    ListCachedContentsResponse, UpdateCachedContentRequest,
+    EncryptionSpec, ListCachedContentsResponse, UpdateCachedContentRequest,
 };
 pub use client::{VertexClient, VertexClientBuilder};
 pub use error::{Result, VertexError};

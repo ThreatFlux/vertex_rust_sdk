@@ -15,10 +15,15 @@ pub async fn create(
 
 pub async fn list(
     context: &CacheContext,
+    location: Option<&str>,
     page_size: Option<i32>,
 ) -> Result<ListCachedContentsResponse> {
     let api = context.api();
-    api.list_caches(page_size, None).await.map_err(Into::into)
+    let location = match location {
+        Some(location) => location.to_string(),
+        None => context.default_location()?,
+    };
+    api.list_caches_in(&location, page_size, None).await.map_err(Into::into)
 }
 
 pub async fn get(context: &CacheContext, cache_id: &str) -> Result<CachedContent> {

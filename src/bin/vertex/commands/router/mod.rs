@@ -158,10 +158,12 @@ where
 
     async fn handle_cache(&self, subcommand: CacheCommands) -> Result<()> {
         match subcommand {
-            CacheCommands::Create { text, file, name, ttl, system } => {
-                self.executor.cache_create(text, file, name, ttl, system).await
+            CacheCommands::Create { text, file, name, ttl, system, model } => {
+                self.executor.cache_create(text, file, name, ttl, system, model).await
             }
-            CacheCommands::List { page_size } => self.executor.cache_list(page_size).await,
+            CacheCommands::List { location, page_size } => {
+                self.executor.cache_list(location, page_size).await
+            }
             CacheCommands::Get { cache_id } => self.executor.cache_get(cache_id).await,
             CacheCommands::Delete { cache_id } => self.executor.cache_delete(cache_id).await,
             CacheCommands::Update { cache_id, ttl } => {

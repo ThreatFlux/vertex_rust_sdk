@@ -42,9 +42,10 @@ pub fn compare_runs(without_cache: &RunSummary, with_cache: &RunSummary) -> Opti
 #[must_use]
 pub fn preview_for(text: Option<String>) -> Option<String> {
     match text {
-        Some(body) if body.len() > 100 => Some(format!("{}...", &body[..100])),
-        Some(body) => Some(body),
-        None => None,
+        Some(body) if body.chars().count() > 100 => {
+            Some(format!("{}...", body.chars().take(100).collect::<String>()))
+        }
+        body => body,
     }
 }
 

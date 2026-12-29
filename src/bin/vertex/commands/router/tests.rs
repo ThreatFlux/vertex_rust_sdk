@@ -70,6 +70,7 @@ impl CommandExecutor for MockExecutor {
         name: Option<String>,
         ttl: u64,
         system: Option<String>,
+        _model: String,
     ) -> Result<()> {
         self.push("cache_create");
         let ttl_tokens = i32::try_from(ttl).unwrap_or(i32::MAX);
@@ -90,7 +91,7 @@ impl CommandExecutor for MockExecutor {
         Ok(())
     }
 
-    async fn cache_list(&self, _page_size: Option<i32>) -> Result<()> {
+    async fn cache_list(&self, _location: Option<String>, _page_size: Option<i32>) -> Result<()> {
         self.push("cache_list");
         Ok(())
     }
@@ -278,9 +279,10 @@ async fn routes_commands_and_builds_options() {
                 name: Some("n".into()),
                 ttl: 42,
                 system: Some("sys".into()),
+                model: "m".into(),
             },
         },
-        Commands::Cache { subcommand: CacheCommands::List { page_size: None } },
+        Commands::Cache { subcommand: CacheCommands::List { location: None, page_size: None } },
         Commands::Cache { subcommand: CacheCommands::Get { cache_id: "one".into() } },
         Commands::Cache { subcommand: CacheCommands::Delete { cache_id: "two".into() } },
         Commands::Cache { subcommand: CacheCommands::Update { cache_id: "three".into(), ttl: 7 } },

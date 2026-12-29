@@ -54,7 +54,8 @@ impl ContextCacheClient for VertexContextCacheClient {
     }
 
     async fn list_caches(&self, page_size: Option<i32>) -> Result<ListCachedContentsResponse> {
-        self.inner.cache().list_caches(page_size, None).await
+        // Gemini 3 models, and so their caches, are served from the global location.
+        self.inner.cache().list_caches_in("global", page_size, None).await
     }
 
     async fn update_cache_ttl(

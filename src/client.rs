@@ -212,6 +212,50 @@ impl VertexClient {
         format!("{endpoint}{path}")
     }
 
+    /// Build the URL of a resource collection in one of the project's locations.
+    pub(crate) fn collection_url(
+        &self,
+        version: &str,
+        location: &str,
+        collection: &str,
+    ) -> Result<String> {
+        let location = location.to_ascii_lowercase();
+        check_path_segment(&location, "location")?;
+        let endpoint = self.endpoint_for_location(&location);
+        let project = self.project_id();
+        Ok(format!("{endpoint}/{version}/projects/{project}/locations/{location}/{collection}"))
+    }
+
+    /// Build the URL of a resource given its full name or its bare ID.
+    ///
+    /// A bare ID is looked up in the client's location.
+    pub(crate) fn resource_url(
+        &self,
+        version: &str,
+        collection: &str,
+        resource: &str,
+    ) -> Result<String> {
+        let resource = resource.trim();
+        if !resource.contains('/') {
+            check_path_segment(resource, "resource ID")?;
+            let parent = self.collection_url(version, self.location(), collection)?;
+            return Ok(format!("{parent}/{resource}"));
+        }
+
+        let segments: Vec<&str> = resource.split('/').collect();
+        let ["projects", project, "locations", location, kind, id] = segments[..] else {
+            return Err(invalid_resource(resource, collection));
+        };
+        if kind != collection {
+            return Err(invalid_resource(resource, collection));
+        }
+        // Domain-scoped project IDs look like `example.com:project`.
+        check_path_segment(&project.replacen(':', "-", 1), "project")?;
+        check_path_segment(location, "location")?;
+        check_path_segment(id, "resource ID")?;
+        Ok(format!("{}/{version}/{resource}", self.endpoint_for_location(location)))
+    }
+
     /// Get the HTTP client
     #[allow(clippy::missing_const_for_fn)]
     pub(crate) fn http_client(&self) -> &HttpClient {
@@ -475,6 +519,40 @@ impl VertexClientBuilder {
             VertexClient::new(self.config).await
         }
     }
+}
+
+fn invalid_resource(resource: &str, collection: &str) -> VertexError {
+    VertexError::configuration(format!(
+        "Expected an ID or projects/*/locations/*/{collection}/*, got {resource}"
+    ))
+}
+
+/// Reject a value that would change the request path when put into a URL.
+pub(crate) fn check_path_segment(segment: &str, label: &str) -> Result<()> {
+    let valid = segment.bytes().any(|byte| byte != b'.')
+        && segment.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.@".contains(&byte));
+    if valid {
+        Ok(())
+    } else {
+        Err(VertexError::configuration(format!("Invalid {label}: {segment:?}")))
+    }
+}
+
+/// Add encoded `pageSize` and `pageToken` parameters to a list URL.
+pub(crate) fn with_page_query(
+    url: &str,
+    page_size: Option<i32>,
+    page_token: Option<&str>,
+) -> Result<String> {
+    let mut url = reqwest::Url::parse(url)
+        .map_err(|err| VertexError::configuration(format!("Invalid request URL: {err}")))?;
+    if let Some(size) = page_size {
+        url.query_pairs_mut().append_pair("pageSize", &size.to_string());
+    }
+    if let Some(token) = page_token {
+        url.query_pairs_mut().append_pair("pageToken", token);
+    }
+    Ok(url.into())
 }
 
 fn model_location_override(publisher: &str, model: &str) -> Option<&'static str> {

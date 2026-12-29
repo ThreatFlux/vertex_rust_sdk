@@ -22,8 +22,9 @@ pub(super) trait CommandExecutor {
         name: Option<String>,
         ttl: u64,
         system: Option<String>,
+        model: String,
     ) -> Result<()>;
-    async fn cache_list(&self, page_size: Option<i32>) -> Result<()>;
+    async fn cache_list(&self, location: Option<String>, page_size: Option<i32>) -> Result<()>;
     async fn cache_get(&self, cache_id: String) -> Result<()>;
     async fn cache_delete(&self, cache_id: String) -> Result<()>;
     async fn cache_update(&self, cache_id: String, ttl: u64) -> Result<()>;
@@ -123,6 +124,7 @@ impl CommandExecutor for RealCommandExecutor {
         name: Option<String>,
         ttl: u64,
         system: Option<String>,
+        model: String,
     ) -> Result<()> {
         cache::cache_create(
             text.as_deref(),
@@ -130,12 +132,13 @@ impl CommandExecutor for RealCommandExecutor {
             name.as_deref(),
             ttl,
             system.as_deref(),
+            &model,
         )
         .await
     }
 
-    async fn cache_list(&self, page_size: Option<i32>) -> Result<()> {
-        cache::cache_list(page_size).await
+    async fn cache_list(&self, location: Option<String>, page_size: Option<i32>) -> Result<()> {
+        cache::cache_list(location.as_deref(), page_size).await
     }
 
     async fn cache_get(&self, cache_id: String) -> Result<()> {

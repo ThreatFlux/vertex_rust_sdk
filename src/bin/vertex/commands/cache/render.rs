@@ -1,10 +1,7 @@
 use colored::Colorize;
-use threatflux_vertex_rust_sdk::{
-    cache::{CachedContent, ListCachedContentsResponse},
-    types::Part,
-};
+use threatflux_vertex_rust_sdk::cache::{CachedContent, ListCachedContentsResponse};
 
-use super::formatting::{format_remaining_ttl, format_timestamp, preview_text};
+use super::formatting::{format_remaining_ttl, format_timestamp};
 use super::input::{CacheInputBuild, ContentSource};
 
 fn print_header(title: &str) {
@@ -78,6 +75,12 @@ pub fn print_list(response: &ListCachedContentsResponse) {
             cache.cache_id().unwrap_or_else(|| "Unknown ID".to_string()).bold().green()
         );
 
+        if let Some(name) = &cache.name {
+            println!("  Full Name: {}", name.blue());
+        }
+        if let Some(model) = &cache.model {
+            println!("  Model: {}", model.cyan());
+        }
         if let Some(display_name) = &cache.display_name {
             println!("  Display Name: {}", display_name.green());
         }
@@ -90,14 +93,6 @@ pub fn print_list(response: &ListCachedContentsResponse) {
 
         if let Some(usage) = &cache.usage_metadata {
             println!("  Token Count: {}", usage.total_token_count.to_string().blue());
-        }
-
-        println!("  Contents: {} item(s)", cache.contents.len());
-        if cache.system_instruction.is_some() {
-            println!("  {} System instruction included", "📋".blue());
-        }
-        if cache.tools.is_some() {
-            println!("  {} Tools included", "🔧".blue());
         }
 
         println!();
@@ -119,6 +114,9 @@ pub fn print_cache_details(cache: &CachedContent) {
     if let Some(name) = &cache.name {
         println!("Full Name: {}", name.blue());
     }
+    if let Some(model) = &cache.model {
+        println!("Model: {}", model.cyan());
+    }
     if let Some(display_name) = &cache.display_name {
         println!("Display Name: {}", display_name.bold().green());
     }
@@ -131,45 +129,8 @@ pub fn print_cache_details(cache: &CachedContent) {
 
     print_expiration(cache, "");
 
-    if let Some(ttl) = &cache.ttl {
-        println!("TTL Setting: {}", ttl.blue());
-    }
-
     if let Some(usage) = &cache.usage_metadata {
         println!("Token Count: {}", usage.total_token_count.to_string().blue());
-    }
-
-    println!("\n{}", "Content Details:".bold().yellow());
-    println!("Contents: {} item(s)", cache.contents.len());
-
-    for (i, content) in cache.contents.iter().enumerate() {
-        println!(
-            "  Content {}: Role = {}, Parts = {}",
-            i + 1,
-            content.role.cyan(),
-            content.parts.len()
-        );
-
-        for (j, part) in content.parts.iter().enumerate() {
-            if let Part::Text { text } = part {
-                let preview = preview_text(text, 100);
-                println!("    Part {}: \"{}\"", j + 1, preview.italic());
-            }
-        }
-    }
-
-    if let Some(system_instruction) = &cache.system_instruction {
-        println!("\n{} System instruction included:", "📋".blue());
-        for part in &system_instruction.parts {
-            if let Part::Text { text } = part {
-                let preview = preview_text(text, 200);
-                println!("  \"{}\"", preview.italic().blue());
-            }
-        }
-    }
-
-    if let Some(tools) = &cache.tools {
-        println!("\n{} {} tool(s) included", "🔧".blue(), tools.len());
     }
 }
 

@@ -3,21 +3,39 @@
 //! Context caching allows caching large contexts (like documents, system instructions)
 //! for reuse across multiple requests, reducing latency and costs.
 
+use crate::client::{with_page_query, VertexClient};
 use crate::error::{Result, VertexError};
+use crate::model_descriptor::ModelDescriptor;
 use crate::types::Content;
 use crate::Timestamp;
+use reqwest::Response;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fs;
 
 /// Cached content for reuse across requests
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Creating a cache needs a model, because a cache only works with the model
+/// it was created for. Vertex treats `contents`, `system_instruction`,
+/// `tools`, `tool_config`, `ttl`, and `encryption_spec` as input only, so they
+/// are empty in the resources that the service returns.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CachedContent {
     /// Unique cache identifier
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Model the cache is for, as a short ID or a resource name.
+    ///
+    /// [`CacheApi::create_cache`] expands a short ID to the full resource name
+    /// that the API expects.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Display name for the cache
     #[serde(rename = "displayName")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     /// Content to be cached
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contents: Vec<Content>,
     /// System instruction to be cached
     #[serde(rename = "systemInstruction")]
@@ -26,6 +44,14 @@ pub struct CachedContent {
     /// Tools available for cached content
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<crate::types::Tool>>,
+    /// Tool configuration shared by the cached tools
+    #[serde(rename = "toolConfig")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_config: Option<crate::types::ToolConfig>,
+    /// Customer-managed encryption key for the cache
+    #[serde(rename = "encryptionSpec")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encryption_spec: Option<EncryptionSpec>,
     /// Time to live (TTL) in seconds
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttl: Option<String>,
@@ -53,16 +79,9 @@ impl CachedContent {
     #[must_use]
     pub fn new(contents: Vec<Content>) -> Self {
         Self {
-            name: None,
-            display_name: None,
             contents,
-            system_instruction: None,
-            tools: None,
             ttl: Some("3600s".to_string()), // Default 1 hour TTL
-            expire_time: None,
-            create_time: None,
-            update_time: None,
-            usage_metadata: None,
+            ..Self::default()
         }
     }
 
@@ -81,6 +100,16 @@ impl CachedContent {
     pub fn from_file<P: AsRef<std::path::Path>>(file_path: P) -> Result<Self> {
         let content = fs::read_to_string(file_path).map_err(VertexError::Io)?;
         Ok(Self::from_text(content))
+    }
+
+    /// Set the model that the cache is for
+    ///
+    /// Use the same model, project, and location for the requests that read
+    /// the cache.
+    #[must_use]
+    pub fn with_model<S: Into<String>>(mut self, model: S) -> Self {
+        self.model = Some(model.into());
+        self
     }
 
     /// Set display name
@@ -108,6 +137,20 @@ impl CachedContent {
     #[must_use]
     pub fn with_tools(mut self, tools: Vec<crate::types::Tool>) -> Self {
         self.tools = Some(tools);
+        self
+    }
+
+    /// Set the tool configuration shared by the cached tools
+    #[must_use]
+    pub fn with_tool_config(mut self, tool_config: crate::types::ToolConfig) -> Self {
+        self.tool_config = Some(tool_config);
+        self
+    }
+
+    /// Encrypt the cache with a Cloud KMS key in the same region
+    #[must_use]
+    pub fn with_kms_key<S: Into<String>>(mut self, kms_key_name: S) -> Self {
+        self.encryption_spec = Some(EncryptionSpec::new(kms_key_name));
         self
     }
 
@@ -154,6 +197,22 @@ impl CachedContent {
     }
 }
 
+/// Customer-managed encryption key for a Vertex AI resource
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EncryptionSpec {
+    /// Cloud KMS key resource name, in the same region as the resource
+    #[serde(rename = "kmsKeyName")]
+    pub kms_key_name: String,
+}
+
+impl EncryptionSpec {
+    /// Use the given Cloud KMS key resource name
+    #[must_use]
+    pub fn new<S: Into<String>>(kms_key_name: S) -> Self {
+        Self { kms_key_name: kms_key_name.into() }
+    }
+}
+
 /// Request to create a cached content
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateCachedContentRequest {
@@ -175,6 +234,7 @@ impl CreateCachedContentRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateCachedContentRequest {
     /// Updated TTL
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ttl: Option<String>,
     /// Updated expiration time
     #[serde(rename = "expireTime")]
@@ -200,13 +260,19 @@ impl UpdateCachedContentRequest {
     pub fn with_ttl_hours(ttl_hours: u64) -> Self {
         Self::with_ttl_seconds(ttl_hours * 3600)
     }
+
+    /// Create a new request that expires the cache at a fixed time
+    #[must_use]
+    pub const fn with_expire_time(expire_time: Timestamp) -> Self {
+        Self { ttl: None, expire_time: Some(expire_time) }
+    }
 }
 
 /// Response from listing cached contents
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ListCachedContentsResponse {
     /// List of cached contents
-    #[serde(rename = "cachedContents")]
+    #[serde(rename = "cachedContents", default)]
     pub cached_contents: Vec<CachedContent>,
     /// Token for next page of results
     #[serde(rename = "nextPageToken")]
@@ -215,11 +281,23 @@ pub struct ListCachedContentsResponse {
 }
 
 /// Usage metadata for cached content
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct CacheUsageMetadata {
     /// Total token count for cached content
-    #[serde(rename = "totalTokenCount")]
     pub total_token_count: i32,
+    /// Number of text characters
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_count: Option<i32>,
+    /// Number of images
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_count: Option<i32>,
+    /// Length of cached video in seconds
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_duration_seconds: Option<i32>,
+    /// Length of cached audio in seconds
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_duration_seconds: Option<i32>,
 }
 
 /// Reference to cached content for use in requests
@@ -244,89 +322,73 @@ impl CachedContentRef {
 }
 
 /// Cache API implementation
+///
+/// Methods that take a cache accept its full resource name, which
+/// [`CachedContent::name`] holds after a create, or its bare ID. A bare ID is
+/// looked up in the client's location. Prefer the full name, because
+/// [`Self::create_cache`] puts the cache where the model is served, and that
+/// can differ from the client's location.
 pub struct CacheApi<'a> {
-    client: &'a crate::client::VertexClient,
+    client: &'a VertexClient,
 }
 
 impl<'a> CacheApi<'a> {
     /// Create a new cache API instance
     #[must_use]
-    pub const fn new(client: &'a crate::client::VertexClient) -> Self {
+    pub const fn new(client: &'a VertexClient) -> Self {
         Self { client }
     }
 
     /// Create a new cached content
     ///
+    /// The cache is created in the location that the client uses for the
+    /// cache's model, so that generation requests for that model can read it.
+    ///
     /// # Errors
     ///
-    /// Returns an error when building the request URL fails or the API returns
-    /// an unsuccessful response.
-    pub async fn create_cache(&self, cached_content: CachedContent) -> Result<CachedContent> {
-        let url = self.client.build_url(&format!(
-            "/v1/projects/{}/locations/{}/cachedContents",
-            self.client.project_id(),
-            self.client.location()
-        ));
+    /// Returns an error when the cache has no model, building the request URL
+    /// fails, or the API returns an unsuccessful response.
+    pub async fn create_cache(&self, mut cached_content: CachedContent) -> Result<CachedContent> {
+        let model = cached_content.model.as_deref().ok_or_else(|| {
+            VertexError::configuration(
+                "A cache needs the model it is for. Set it with CachedContent::with_model.",
+            )
+        })?;
+        let descriptor = ModelDescriptor::parse(model)?;
+        let context = self.client.model_request_context(&descriptor);
+        let (parent, _) = context.resource_path.split_once("/publishers/").ok_or_else(|| {
+            VertexError::configuration(format!("{model} is not a publisher model"))
+        })?;
+        let url = self
+            .client
+            .build_url_for_endpoint(&context.endpoint, &format!("/v1/{parent}/cachedContents"));
+        cached_content.model = Some(context.resource_path);
 
         let request = CreateCachedContentRequest::new(cached_content);
         let response = self.client.make_authenticated_request(&url, &request).await?;
-
-        if response.status().is_success() {
-            let result = response.json::<CachedContent>().await.map_err(VertexError::Request)?;
-            Ok(result)
-        } else {
-            let status = response.status();
-            let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-            Err(VertexError::Api {
-                message: format!("Failed to create cache: Status {status}: {error_text}"),
-                code: status.to_string(),
-            })
-        }
+        decode(response, "create cache").await
     }
 
-    /// Get cached content by ID
+    /// Get cached content by resource name or ID
     ///
     /// # Errors
     ///
     /// Returns an error when the cache cannot be fetched or the response cannot
     /// be parsed.
     pub async fn get_cache(&self, cache_id: &str) -> Result<CachedContent> {
-        let url = self.client.build_url(&format!(
-            "/v1/projects/{}/locations/{}/cachedContents/{}",
-            self.client.project_id(),
-            self.client.location(),
-            cache_id
-        ));
-
+        let url = self.cache_url(cache_id)?;
         let response = self.client.make_authenticated_get_request(&url).await?;
-
-        if response.status().is_success() {
-            let result = response.json::<CachedContent>().await.map_err(VertexError::Request)?;
-            Ok(result)
-        } else {
-            let status = response.status();
-            let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-            Err(VertexError::Api {
-                message: format!("Failed to get cache {cache_id}: Status {status}: {error_text}"),
-                code: status.to_string(),
-            })
-        }
+        decode(response, &format!("get cache {cache_id}")).await
     }
 
-    /// Delete cached content by ID
+    /// Delete cached content by resource name or ID
     ///
     /// # Errors
     ///
     /// Returns an error when the deletion request fails or the service responds
     /// with a non-success status.
     pub async fn delete_cache(&self, cache_id: &str) -> Result<()> {
-        let url = self.client.build_url(&format!(
-            "/v1/projects/{}/locations/{}/cachedContents/{}",
-            self.client.project_id(),
-            self.client.location(),
-            cache_id
-        ));
-
+        let url = self.cache_url(cache_id)?;
         let token = self.client.get_auth_token().await?;
 
         let response = self
@@ -338,21 +400,10 @@ impl<'a> CacheApi<'a> {
             .await
             .map_err(VertexError::Request)?;
 
-        if response.status().is_success() {
-            Ok(())
-        } else {
-            let status = response.status();
-            let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-            Err(VertexError::Api {
-                message: format!(
-                    "Failed to delete cache {cache_id}: Status {status}: {error_text}"
-                ),
-                code: status.to_string(),
-            })
-        }
+        check_status(response, &format!("delete cache {cache_id}")).await.map(drop)
     }
 
-    /// List cached contents
+    /// List cached contents in the client's location
     ///
     /// # Errors
     ///
@@ -363,44 +414,30 @@ impl<'a> CacheApi<'a> {
         page_size: Option<i32>,
         page_token: Option<&str>,
     ) -> Result<ListCachedContentsResponse> {
-        let mut url = self.client.build_url(&format!(
-            "/v1/projects/{}/locations/{}/cachedContents",
-            self.client.project_id(),
-            self.client.location()
-        ));
-
-        let mut params = Vec::new();
-        if let Some(size) = page_size {
-            params.push(format!("pageSize={size}"));
-        }
-        if let Some(token) = page_token {
-            params.push(format!("pageToken={token}"));
-        }
-
-        if !params.is_empty() {
-            url.push('?');
-            url.push_str(&params.join("&"));
-        }
-
-        let response = self.client.make_authenticated_get_request(&url).await?;
-
-        if response.status().is_success() {
-            let result = response
-                .json::<ListCachedContentsResponse>()
-                .await
-                .map_err(VertexError::Request)?;
-            Ok(result)
-        } else {
-            let status = response.status();
-            let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-            Err(VertexError::Api {
-                message: format!("Failed to list caches: Status {status}: {error_text}"),
-                code: status.to_string(),
-            })
-        }
+        self.list_caches_in(self.client.location(), page_size, page_token).await
     }
 
-    /// Update cached content TTL
+    /// List cached contents in another location, such as `global`
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the list request fails or the response cannot be
+    /// parsed successfully.
+    pub async fn list_caches_in(
+        &self,
+        location: &str,
+        page_size: Option<i32>,
+        page_token: Option<&str>,
+    ) -> Result<ListCachedContentsResponse> {
+        let url = self.client.collection_url("v1", location, "cachedContents")?;
+        let url = with_page_query(&url, page_size, page_token)?;
+        let response = self.client.make_authenticated_get_request(&url).await?;
+        decode(response, "list caches").await
+    }
+
+    /// Update when a cached content expires
+    ///
+    /// Sends `expire_time` when the request holds one, and the TTL otherwise.
     ///
     /// # Errors
     ///
@@ -411,13 +448,14 @@ impl<'a> CacheApi<'a> {
         cache_id: &str,
         update_request: UpdateCachedContentRequest,
     ) -> Result<CachedContent> {
-        let url = self.client.build_url(&format!(
-            "/v1/projects/{}/locations/{}/cachedContents/{}",
-            self.client.project_id(),
-            self.client.location(),
-            cache_id
-        ));
-
+        // `ttl` and `expireTime` are one field in the API, so send only one.
+        let (mask, body) = match update_request {
+            UpdateCachedContentRequest { expire_time: Some(expire_time), .. } => {
+                ("expireTime", UpdateCachedContentRequest::with_expire_time(expire_time))
+            }
+            request => ("ttl", request),
+        };
+        let url = self.cache_url(cache_id)?;
         let token = self.client.get_auth_token().await?;
 
         let response = self
@@ -426,26 +464,34 @@ impl<'a> CacheApi<'a> {
             .patch(&url)
             .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .query(&[("updateMask", "ttl")])
-            .json(&update_request)
+            .query(&[("updateMask", mask)])
+            .json(&body)
             .send()
             .await
             .map_err(VertexError::Request)?;
 
-        if response.status().is_success() {
-            let result = response.json::<CachedContent>().await.map_err(VertexError::Request)?;
-            Ok(result)
-        } else {
-            let status = response.status();
-            let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-            Err(VertexError::Api {
-                message: format!(
-                    "Failed to update cache {cache_id}: Status {status}: {error_text}"
-                ),
-                code: status.to_string(),
-            })
-        }
+        decode(response, &format!("update cache {cache_id}")).await
     }
+
+    fn cache_url(&self, cache: &str) -> Result<String> {
+        self.client.resource_url("v1", "cachedContents", cache)
+    }
+}
+
+async fn check_status(response: Response, action: &str) -> Result<Response> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
+    Err(VertexError::Api {
+        message: format!("Failed to {action}: Status {status}: {error_text}"),
+        code: status.to_string(),
+    })
+}
+
+async fn decode<T: DeserializeOwned>(response: Response, action: &str) -> Result<T> {
+    check_status(response, action).await?.json().await.map_err(VertexError::Request)
 }
 
 #[cfg(test)]
@@ -505,6 +551,42 @@ mod tests {
             "projects/test/locations/us-central1/cachedContents/def456",
         );
         assert_eq!(cache_ref.name, "projects/test/locations/us-central1/cachedContents/def456");
+    }
+
+    #[test]
+    fn reads_documented_resource_without_input_only_fields() {
+        let cached: CachedContent = serde_json::from_value(serde_json::json!({
+            "name": "projects/123/locations/global/cachedContents/456",
+            "model": "projects/123/locations/global/publishers/google/models/gemini-3.8-flash",
+            "createTime": "2026-12-29T01:30:47.123456Z",
+            "updateTime": "2026-12-29T01:30:47.123456Z",
+            "expireTime": "2026-12-29T02:30:47.123456Z",
+            "usageMetadata": {"totalTokenCount": 43130, "textCount": 153, "videoDurationSeconds": 60}
+        }))
+        .unwrap();
+        assert!(cached.contents.is_empty());
+        assert!(cached.model.unwrap().ends_with("models/gemini-3.8-flash"));
+        let usage = cached.usage_metadata.unwrap();
+        assert_eq!(usage.total_token_count, 43_130);
+        assert_eq!(usage.video_duration_seconds, Some(60));
+
+        let empty: ListCachedContentsResponse = serde_json::from_str("{}").unwrap();
+        assert!(empty.cached_contents.is_empty());
+    }
+
+    #[test]
+    fn omits_unset_fields_from_requests() {
+        let cached = CachedContent { ttl: None, ..CachedContent::from_text("Guide") };
+        assert_eq!(
+            serde_json::to_value(cached).unwrap(),
+            serde_json::json!({"contents": [{"role": "user", "parts": [{"text": "Guide"}]}]})
+        );
+        let expire_time: Timestamp = "2027-01-01T00:00:00Z".parse().unwrap();
+        assert_eq!(
+            serde_json::to_value(UpdateCachedContentRequest::with_expire_time(expire_time))
+                .unwrap(),
+            serde_json::json!({"expireTime": "2027-01-01T00:00:00Z"})
+        );
     }
 
     #[test]

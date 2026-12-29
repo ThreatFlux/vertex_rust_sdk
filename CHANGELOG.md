@@ -7,6 +7,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Context caching
+
+- **Breaking:** `CacheApi::create_cache` needs the model that the cache is for,
+  because Vertex rejects a cache without one. Set it with
+  `CachedContent::with_model`. The cache is created in the location that serves
+  the model, so requests for that model can read it.
+- **Breaking:** `CachedContent` and `CacheUsageMetadata` have new fields and
+  implement `Default`; end struct literals with `..Default::default()`.
+- Read cache resources as Vertex returns them, without the input-only contents.
+- Cache methods accept full resource names as well as IDs, `list_caches_in`
+  lists another location, and page tokens are encoded.
+- Send `updateMask=expireTime` when an update sets an expiry time.
+- Expand a bare cache ID in a generation request to the full name that Vertex
+  requires.
+- Add tool configuration and customer-managed encryption keys to caches.
+- `vertex cache create` takes `--model` and `vertex cache list` takes
+  `--location`.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's

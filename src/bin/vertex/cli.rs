@@ -339,10 +339,18 @@ pub enum CacheCommands {
         /// System instruction to include in cache
         #[arg(long)]
         system: Option<String>,
+
+        /// Model that the cache is for
+        #[arg(short, long, default_value = DEFAULT_MODEL)]
+        model: String,
     },
 
     /// List all cached contents
     List {
+        /// Location to list, such as global (defaults to where the default model is served)
+        #[arg(short, long)]
+        location: Option<String>,
+
         /// Number of caches to list per page
         #[arg(short, long)]
         page_size: Option<i32>,
@@ -350,19 +358,19 @@ pub enum CacheCommands {
 
     /// Get cache details by ID
     Get {
-        /// Cache ID
+        /// Full cache name, or an ID in the configured region
         cache_id: String,
     },
 
     /// Delete a cache by ID
     Delete {
-        /// Cache ID
+        /// Full cache name, or an ID in the configured region
         cache_id: String,
     },
 
     /// Update cache TTL
     Update {
-        /// Cache ID
+        /// Full cache name, or an ID in the configured region
         cache_id: String,
 
         /// New TTL in seconds

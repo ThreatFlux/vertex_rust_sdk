@@ -17,9 +17,11 @@ pub async fn cache_create(
     name: Option<&str>,
     ttl: u64,
     system: Option<&str>,
+    model: &str,
 ) -> Result<()> {
     let context = CacheContext::new().await?;
-    let build = input::build_cached_content(text, file, name, ttl, system)?;
+    let mut build = input::build_cached_content(text, file, name, ttl, system)?;
+    build.cached_content = build.cached_content.with_model(model);
 
     render::print_create_intro(&build);
     let created = ops::create(&context, build.cached_content).await?;
@@ -28,11 +30,11 @@ pub async fn cache_create(
     Ok(())
 }
 
-pub async fn cache_list(page_size: Option<i32>) -> Result<()> {
+pub async fn cache_list(location: Option<&str>, page_size: Option<i32>) -> Result<()> {
     let context = CacheContext::new().await?;
 
     render::print_list_intro();
-    let response = ops::list(&context, page_size).await?;
+    let response = ops::list(&context, location, page_size).await?;
     render::print_list(&response);
 
     Ok(())

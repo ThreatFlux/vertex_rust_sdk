@@ -13,16 +13,16 @@ pub fn print_cache_creation_start(document_length: usize) {
     println!("📝 Creating cache with {document_length} characters of content...");
 }
 
-pub fn print_cache_created(cache_id: &str, cached_content: &CachedContent) {
+pub fn print_cache_created(cache_name: &str, cached_content: &CachedContent) {
     println!("✅ Cache created successfully!");
-    println!("   Cache ID: {cache_id}");
+    println!("   Cache name: {cache_name}");
     if let Some(token_count) =
         cached_content.usage_metadata.as_ref().map(|usage| usage.total_token_count)
     {
         println!("   Cached tokens: {token_count}");
     }
-    if let Some(ttl) = &cached_content.ttl {
-        println!("   TTL: {ttl}");
+    if let Some(expire_time) = cached_content.expire_time {
+        println!("   Expires: {}", expire_time.strftime("%Y-%m-%d %H:%M:%S UTC"));
     }
     println!();
 }
@@ -65,7 +65,7 @@ pub fn print_cache_details(cache: &CachedContent) {
     println!("----------------------------------------");
     println!("📋 Cache details:");
     println!("   Display Name: {:?}", cache.display_name);
-    println!("   Contents: {} items", cache.contents.len());
+    println!("   Model: {}", cache.model.as_deref().unwrap_or("unknown"));
 
     if let Some(expire_time) = cache.expire_time {
         println!("   Expires: {}", expire_time.strftime("%Y-%m-%d %H:%M:%S UTC"));
@@ -90,8 +90,6 @@ pub fn print_updated_ttl(cache: &CachedContent) {
     println!("\n⏰ Updated cache TTL");
     if let Some(expire_time) = cache.expire_time {
         println!("✅ New expiration time: {}", expire_time.strftime("%Y-%m-%d %H:%M:%S UTC"));
-    } else if let Some(ttl) = &cache.ttl {
-        println!("✅ TTL updated to {ttl}");
     } else {
         println!("✅ Cache TTL updated");
     }

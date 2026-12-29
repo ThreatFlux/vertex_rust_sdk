@@ -77,7 +77,7 @@ impl VertexClient {
         request: &GenerateContentRequest,
     ) -> Result<GenerateContentResponse> {
         let descriptor = ModelDescriptor::parse(model)?;
-        let request = prepare_generation_request(&descriptor, request)?;
+        let request = self.prepare_generation_request(&descriptor, request)?;
         let version = generation_api_version(&descriptor);
         self.post_generation(&descriptor, version, request.as_ref()).await
     }
@@ -98,9 +98,28 @@ impl VertexClient {
         continuation_token: Option<&str>,
     ) -> Result<GenerateContentSegment<GenerateContentResponse>> {
         let descriptor = ModelDescriptor::parse(model)?;
-        let request = prepare_generation_request(&descriptor, request)?;
+        let request = self.prepare_generation_request(&descriptor, request)?;
         let segment = SegmentRequest { request: request.as_ref(), continuation_token };
         self.post_generation(&descriptor, "v1beta1", &segment).await
+    }
+
+    /// Adapt a request to the model and location that it is sent to.
+    pub(super) fn prepare_generation_request<'a>(
+        &self,
+        descriptor: &ModelDescriptor,
+        request: &'a GenerateContentRequest,
+    ) -> Result<Cow<'a, GenerateContentRequest>> {
+        let mut request = prepare_generation_request(descriptor, request)?;
+        // The API only accepts full cache names. Caches live in the location
+        // that serves their model, as `CacheApi::create_cache` puts them there.
+        if let Some(id) = request.cached_content.as_deref().filter(|name| !name.contains('/')) {
+            let context = self.model_request_context(descriptor);
+            if let Some((parent, _)) = context.resource_path.split_once("/publishers/") {
+                let name = format!("{parent}/cachedContents/{id}");
+                request.to_mut().cached_content = Some(name);
+            }
+        }
+        Ok(request)
     }
 
     async fn post_generation<T, R>(
@@ -152,7 +171,7 @@ pub(super) fn generation_api_version(descriptor: &ModelDescriptor) -> &'static s
     }
 }
 
-pub(super) fn prepare_generation_request<'a>(
+fn prepare_generation_request<'a>(
     descriptor: &ModelDescriptor,
     request: &'a GenerateContentRequest,
 ) -> Result<Cow<'a, GenerateContentRequest>> {
