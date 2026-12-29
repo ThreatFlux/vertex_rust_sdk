@@ -92,3 +92,20 @@ async fn search_sends_the_current_tool_and_reads_the_candidate_sources() {
     mock.assert_async().await;
     stream.assert_async().await;
 }
+
+#[test]
+fn sources_belong_to_the_answer_that_text_returns() {
+    let mut reply = grounded_reply();
+    let plain = json!({
+        "index": 0,
+        "content": {"role": "model", "parts": [{"text": "I do not know."}]},
+        "finishReason": "STOP"
+    });
+    let grounded = reply["candidates"][0].take();
+    reply["candidates"] = json!([plain, grounded]);
+
+    let response: GenerateContentResponse = serde_json::from_value(reply).unwrap();
+    assert_eq!(response.text().as_deref(), Some("I do not know."));
+    assert!(!response.has_grounding());
+    assert!(response.candidates[1].grounding_metadata.is_some());
+}

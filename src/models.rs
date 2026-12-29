@@ -350,9 +350,9 @@ impl TryFrom<GenerationResponseWire> for GenerateContentResponse {
             return Err("missing content generation response fields");
         }
         let candidates = wire.candidates.unwrap_or_default();
-        let grounding_metadata = wire.grounding_metadata.or_else(|| {
-            candidates.iter().find_map(|candidate| candidate.grounding_metadata.clone())
-        });
+        // The sources have to belong to the answer that `text()` returns.
+        let grounding_metadata =
+            wire.grounding_metadata.or_else(|| candidates.first()?.grounding_metadata.clone());
         Ok(Self {
             candidates,
             usage_metadata: wire.usage_metadata,
