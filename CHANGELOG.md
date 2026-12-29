@@ -41,6 +41,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A streamed response that starts with a UTF-8 byte order mark no longer panics.
+  The mark is dropped before the events are read, also when it arrives split
+  over several chunks (RUSTSEC-2026-0733 in `eventsource-stream` 0.2.3).
 - `release.yml` writes the Windows archive's `.sha256` file with an LF line
   ending, like the Unix archives' files. Every `vertex-windows-amd64.zip.sha256`
   asset published so far (0.8.0 to 0.10.2) ends in CRLF, so `shasum -a 256 -c`

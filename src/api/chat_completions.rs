@@ -6,6 +6,7 @@ use reqwest::Response;
 use serde_json::Value;
 use std::pin::Pin;
 
+use super::sse::without_leading_bom;
 use crate::{Result, VertexClient, VertexError};
 
 impl VertexClient {
@@ -43,8 +44,7 @@ impl VertexClient {
             .ok_or_else(|| VertexError::configuration("Expected a Chat Completions JSON object"))?
             .insert("stream".to_string(), Value::Bool(true));
         let response = self.post_chat_completions(&request).await?;
-        let stream = response
-            .bytes_stream()
+        let stream = without_leading_bom(response.bytes_stream())
             .eventsource()
             .take_while(|event| {
                 future::ready(!matches!(event, Ok(event) if event.data.trim() == "[DONE]"))
@@ -131,7 +131,7 @@ mod tests {
             .with_status(200)
             .with_header("content-type", "text/event-stream")
             .with_body(concat!(
-                "data: {\"choices\":[{\"delta\":{\"content\":\"Hello!\"}}]}\n\n",
+                "\u{FEFF}data: {\"choices\":[{\"delta\":{\"content\":\"Hello!\"}}]}\n\n",
                 "data: [DONE]\n\n"
             ))
             .create_async()
