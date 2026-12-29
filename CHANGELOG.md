@@ -85,6 +85,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   SDK looked for under other names, and add seven newer ones.
 - `text()` joins all text parts of the first candidate instead of returning only
   the first one.
+- `UsageMetadata` reports thinking, cached and tool tokens, and tokens by
+  modality.
+- `block_reason()` and `is_blocked()` tell why Vertex refused a prompt, which
+  used to look like an empty answer. Replies also keep the model version,
+  response ID, creation time, finish message, quoted sources, pages read, log
+  probabilities and safety scores.
+- **Breaking:** `UsageMetadata`, `SafetyRating`, `GenerateContentResponse` and
+  `StreamingResponse` have new fields and implement `Default`.
 - **Breaking:** `Part`, `FinishReason`, `Language` and `Outcome` are
   non-exhaustive. `ExecutableCode` and `CodeExecutionResult` have an `id` and
   implement `Default`.

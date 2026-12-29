@@ -3,8 +3,10 @@
 use crate::types::{
     Candidate, CodeExecutionResult, Content, ExecutableCode, FinishReason, FunctionCall,
     FunctionCallingConfig, GenerationConfig, GroundingChunk, GroundingConfig, GroundingMetadata,
-    GroundingSupport, Part, RequestMetadata, SafetySetting, Tool, ToolConfig, UsageMetadata,
+    GroundingSupport, Part, PromptFeedback, RequestMetadata, SafetySetting, Tool, ToolConfig,
+    UsageMetadata,
 };
+use crate::Timestamp;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -305,6 +307,22 @@ pub struct GenerateContentResponse {
     #[serde(rename = "groundingMetadata")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grounding_metadata: Option<GroundingMetadata>,
+    /// Why Vertex refused the prompt, when it did
+    #[serde(rename = "promptFeedback")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_feedback: Option<PromptFeedback>,
+    /// Version of the model that answered
+    #[serde(rename = "modelVersion")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_version: Option<String>,
+    /// ID of the response
+    #[serde(rename = "responseId")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_id: Option<String>,
+    /// When Vertex received the request
+    #[serde(rename = "createTime")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub create_time: Option<Timestamp>,
 }
 
 #[derive(Deserialize)]
@@ -313,7 +331,10 @@ struct GenerationResponseWire {
     candidates: Option<Vec<Candidate>>,
     usage_metadata: Option<UsageMetadata>,
     grounding_metadata: Option<GroundingMetadata>,
-    prompt_feedback: Option<serde::de::IgnoredAny>,
+    prompt_feedback: Option<PromptFeedback>,
+    model_version: Option<String>,
+    response_id: Option<String>,
+    create_time: Option<Timestamp>,
 }
 
 impl TryFrom<GenerationResponseWire> for GenerateContentResponse {
@@ -324,6 +345,7 @@ impl TryFrom<GenerationResponseWire> for GenerateContentResponse {
             && wire.usage_metadata.is_none()
             && wire.grounding_metadata.is_none()
             && wire.prompt_feedback.is_none()
+            && wire.response_id.is_none()
         {
             return Err("missing content generation response fields");
         }
@@ -331,11 +353,33 @@ impl TryFrom<GenerationResponseWire> for GenerateContentResponse {
         let grounding_metadata = wire.grounding_metadata.or_else(|| {
             candidates.iter().find_map(|candidate| candidate.grounding_metadata.clone())
         });
-        Ok(Self { candidates, usage_metadata: wire.usage_metadata, grounding_metadata })
+        Ok(Self {
+            candidates,
+            usage_metadata: wire.usage_metadata,
+            grounding_metadata,
+            prompt_feedback: wire.prompt_feedback,
+            model_version: wire.model_version,
+            response_id: wire.response_id,
+            create_time: wire.create_time,
+        })
     }
 }
 
 impl GenerateContentResponse {
+    /// Get the reason why Vertex refused the prompt, such as `SAFETY`
+    ///
+    /// A refused prompt has no candidates, so there is no finish reason.
+    #[must_use]
+    pub fn block_reason(&self) -> Option<&str> {
+        self.prompt_feedback.as_ref()?.block_reason.as_deref()
+    }
+
+    /// Check if Vertex refused the prompt
+    #[must_use]
+    pub fn is_blocked(&self) -> bool {
+        self.block_reason().is_some()
+    }
+
     /// Get the text from the first candidate, if available
     ///
     /// Joins all of its text parts and leaves thinking out.
@@ -605,19 +649,62 @@ pub struct StreamingResponse {
     #[serde(rename = "groundingMetadata")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grounding_metadata: Option<GroundingMetadata>,
+    /// Why Vertex refused the prompt, when it did
+    #[serde(rename = "promptFeedback")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_feedback: Option<PromptFeedback>,
+    /// Version of the model that answered
+    #[serde(rename = "modelVersion")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_version: Option<String>,
+    /// ID of the response
+    #[serde(rename = "responseId")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_id: Option<String>,
+    /// When Vertex received the request
+    #[serde(rename = "createTime")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub create_time: Option<Timestamp>,
 }
 
 impl TryFrom<GenerationResponseWire> for StreamingResponse {
     type Error = &'static str;
 
     fn try_from(wire: GenerationResponseWire) -> Result<Self, Self::Error> {
-        let GenerateContentResponse { candidates, usage_metadata, grounding_metadata } =
-            GenerateContentResponse::try_from(wire)?;
-        Ok(Self { candidates, usage_metadata, grounding_metadata })
+        let response = GenerateContentResponse::try_from(wire)?;
+        Ok(Self {
+            candidates: response.candidates,
+            usage_metadata: response.usage_metadata,
+            grounding_metadata: response.grounding_metadata,
+            prompt_feedback: response.prompt_feedback,
+            model_version: response.model_version,
+            response_id: response.response_id,
+            create_time: response.create_time,
+        })
     }
 }
 
 impl StreamingResponse {
+    /// Get the reason why Vertex refused the prompt, such as `SAFETY`
+    ///
+    /// A refused prompt has no candidates, so there is no finish reason.
+    #[must_use]
+    pub fn block_reason(&self) -> Option<&str> {
+        self.prompt_feedback.as_ref()?.block_reason.as_deref()
+    }
+
+    /// Check if Vertex refused the prompt
+    #[must_use]
+    pub fn is_blocked(&self) -> bool {
+        self.block_reason().is_some()
+    }
+
+    /// Get the finish reason from the first candidate
+    #[must_use]
+    pub fn finish_reason(&self) -> Option<&FinishReason> {
+        self.candidates.first()?.finish_reason.as_ref()
+    }
+
     /// Get the text from the first candidate, if available
     ///
     /// Joins all of its text parts and leaves thinking out.

@@ -108,6 +108,11 @@ impl<W: Write> Printer<W> {
             self.print_json_validation(response, json)?;
         } else {
             writeln!(self.writer, "{} No text in response", "⚠️".yellow())?;
+            if let Some(reason) = response.block_reason() {
+                writeln!(self.writer, "Vertex refused the prompt: {reason}")?;
+            } else if let Some(reason) = response.finish_reason() {
+                writeln!(self.writer, "Finish reason: {reason:?}")?;
+            }
         }
 
         Ok(())
@@ -151,6 +156,12 @@ impl<W: Write> Printer<W> {
         writeln!(self.writer, "  Prompt tokens: {}", usage.prompt_token_count)?;
         if let Some(candidates) = usage.candidates_token_count {
             writeln!(self.writer, "  Response tokens: {candidates}")?;
+        }
+        if let Some(thoughts) = usage.thoughts_token_count {
+            writeln!(self.writer, "  Thinking tokens: {thoughts}")?;
+        }
+        if let Some(cached) = usage.cached_content_token_count {
+            writeln!(self.writer, "  Cached prompt tokens: {cached}")?;
         }
         writeln!(self.writer, "  Total tokens: {}", usage.total_token_count)
     }

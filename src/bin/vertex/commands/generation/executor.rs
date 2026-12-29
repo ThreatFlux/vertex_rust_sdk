@@ -128,6 +128,10 @@ pub async fn stream_generate(options: StreamOptions) -> Result<()> {
             printer.inline_text(&text)?;
         }
 
+        if let Some(reason) = chunk.block_reason() {
+            printer.inline_text(&format!("Vertex refused the prompt: {reason}"))?;
+        }
+
         if chunk.is_final() {
             let elapsed = start_time.elapsed();
             printer.stream_complete(elapsed)?;

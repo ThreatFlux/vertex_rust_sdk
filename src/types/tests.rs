@@ -545,3 +545,67 @@ fn new_request_and_generation_fields_serialize_as_documented() {
     assert_eq!(read.generation_config.as_ref().unwrap().extra.len(), 1);
     assert_eq!(serde_json::to_value(read).unwrap(), expected);
 }
+
+#[test]
+fn replies_keep_usage_details_and_response_fields() {
+    let reply = serde_json::json!({
+        "candidates": [{
+            "content": {"role": "model", "parts": [{"text": "Hi"}]},
+            "finishReason": "STOP",
+            "finishMessage": "Done",
+            "safetyRatings": [{
+                "category": "HARM_CATEGORY_HARASSMENT", "probability": "NEGLIGIBLE",
+                "probabilityScore": 0.125, "severity": "HARM_SEVERITY_NEGLIGIBLE",
+                "severityScore": 0.25}],
+            "citationMetadata": {"citations": [
+                {"startIndex": 1, "endIndex": 9, "uri": "https://example.com", "license": "mit",
+                    "publicationDate": {"year": 2024, "month": 1, "day": 2}}]},
+            "urlContextMetadata": {"urlMetadata": [{
+                "retrievedUrl": "https://example.com",
+                "urlRetrievalStatus": "URL_RETRIEVAL_STATUS_SUCCESS"}]},
+            "avgLogprobs": -0.5,
+            "logprobsResult": {
+                "chosenCandidates": [{"token": "Hi", "tokenId": 2, "logProbability": -0.5}],
+                "topCandidates": [{"candidates": [
+                    {"token": "Hi", "tokenId": 2, "logProbability": -0.5}]}]}
+        }],
+        "usageMetadata": {
+            "promptTokenCount": 100, "candidatesTokenCount": 20, "totalTokenCount": 180,
+            "thoughtsTokenCount": 50, "cachedContentTokenCount": 80, "toolUsePromptTokenCount": 10,
+            "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 90},
+                {"modality": "IMAGE", "tokenCount": 10}],
+            "cacheTokensDetails": [{"modality": "TEXT", "tokenCount": 80}],
+            "candidatesTokensDetails": [{"modality": "TEXT", "tokenCount": 20}],
+            "toolUsePromptTokensDetails": [{"modality": "TEXT", "tokenCount": 10}],
+            "trafficType": "ON_DEMAND"
+        },
+        "modelVersion": "gemini-3.8-flash",
+        "responseId": "kcrbaPHHI_zEptQPrqzc4AI",
+        "createTime": "2026-12-29T12:18:25.582641Z"
+    });
+    let response: crate::GenerateContentResponse = serde_json::from_value(reply.clone()).unwrap();
+    let usage = response.usage_metadata.as_ref().unwrap();
+    assert_eq!(usage.thoughts_token_count, Some(50));
+    assert_eq!(usage.cached_content_token_count, Some(80));
+    assert_eq!(usage.prompt_tokens_details[1].modality, "IMAGE");
+    assert!(!response.is_blocked());
+    assert_eq!(serde_json::to_value(&response).unwrap(), reply);
+
+    let chunk: crate::StreamingResponse = serde_json::from_value(reply.clone()).unwrap();
+    assert_eq!(chunk.finish_reason(), Some(&FinishReason::Stop));
+    assert_eq!(serde_json::to_value(&chunk).unwrap(), reply);
+}
+
+#[test]
+fn refused_prompts_say_why() {
+    let reply = serde_json::json!({
+        "promptFeedback": {"blockReason": "PROHIBITED_CONTENT", "blockReasonMessage": "Refused"},
+        "usageMetadata": {"promptTokenCount": 7, "totalTokenCount": 7}
+    });
+    let response: crate::GenerateContentResponse = serde_json::from_value(reply.clone()).unwrap();
+    assert!(response.is_blocked());
+    assert_eq!(response.block_reason(), Some("PROHIBITED_CONTENT"));
+    assert_eq!(response.text(), None);
+    let chunk: crate::StreamingResponse = serde_json::from_value(reply).unwrap();
+    assert_eq!(chunk.block_reason(), Some("PROHIBITED_CONTENT"));
+}

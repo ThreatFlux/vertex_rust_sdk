@@ -54,6 +54,7 @@ impl ChatService for VertexChatService {
 
 #[cfg(test)]
 #[derive(Clone)]
+#[allow(clippy::large_enum_variant, reason = "Tests only hold a few of these")]
 pub enum MockChunk {
     Ok(ChatStreamChunk),
     Err(String),

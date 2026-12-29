@@ -35,9 +35,12 @@ pub use grounding::{
     SearchEntryPoint, WebSource,
 };
 pub use metadata::RequestMetadata;
-pub use safety::{Candidate, FinishReason, SafetyRating, SafetySetting};
+pub use safety::{
+    Candidate, CitationMetadata, FinishReason, LogprobsCandidate, LogprobsResult, PromptFeedback,
+    SafetyRating, SafetySetting, SourceCitation, TopLogprobs, UrlContextMetadata, UrlMetadata,
+};
 pub use tools::{FunctionCallingConfig, FunctionCallingMode, Tool, ToolConfig};
-pub use usage::{ModalityUsage, UsageMetadata};
+pub use usage::{ModalityTokenCount, ModalityUsage, UsageMetadata};
 
 #[cfg(test)]
 mod tests;

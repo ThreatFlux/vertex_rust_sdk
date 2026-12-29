@@ -310,6 +310,7 @@ mod tests {
                 }]),
                 ..Default::default()
             }),
+            ..Default::default()
         }
     }
 
@@ -356,6 +357,7 @@ mod tests {
                         ..Default::default()
                     }),
                     grounding_metadata: response_with_grounding().grounding_metadata,
+                    ..Default::default()
                 },
             ],
         };
