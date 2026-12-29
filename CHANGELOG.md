@@ -147,6 +147,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `CODE_RETRIEVAL_QUERY` task. **Breaking:** `EmbeddingTaskType` is
   non-exhaustive.
 
+### Model discovery
+
+- `Model` keeps the version, launch stage, state, category and actions that Vertex
+  reports.
+- `get_models_with_features` reads every page and falls back to the SDK's catalog,
+  because Vertex does not report generation methods. It used to return nothing.
+- Page tokens are encoded.
+- **Breaking:** `Model` has new fields and implements `Default`.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's
