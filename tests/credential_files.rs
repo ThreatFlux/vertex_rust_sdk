@@ -256,7 +256,7 @@ async fn unsupported_files_say_why() {
         (external("http://sts.example.com/token", json!({"file": "/token"})), "HTTPS"),
         (json!({"type": "gdch_service_account"}), "gdch_service_account is not supported"),
         (
-            json!({"type": "service_account", "project_id": "p", "private_key_id": "k",
+            json!({"type": "test_service_account", "project_id": "p", "private_key_id": "k",
                    "private_key": "k", "client_email": "e", "client_id": "i", "auth_uri": "",
                    "token_uri": "http://sts.example.com/token",
                    "auth_provider_x509_cert_url": "", "client_x509_cert_url": ""}),

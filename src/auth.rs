@@ -419,6 +419,8 @@ pub struct ApplicationDefaultCredentials {
     client: Client,
     /// The loaded file, or why it cannot be used.
     file: Option<std::result::Result<CredentialFileAuth, String>>,
+    /// Whether the cached token came from the file. A failed renewal keeps that
+    /// token, so this changes only together with it.
     file_in_use: AtomicBool,
     token: TokenCache,
 }
@@ -451,11 +453,11 @@ impl ApplicationDefaultCredentials {
     ///
     /// Returns an error when none of the supported mechanisms produce a token.
     async fn fetch_token(&self) -> Result<CachedToken> {
-        self.file_in_use.store(false, Ordering::Relaxed);
-
         // Try environment variable first
         if let Ok(token) = env::var("GOOGLE_ACCESS_TOKEN") {
-            return TokenResponse::bearer(token).into_cached();
+            let token = TokenResponse::bearer(token).into_cached()?;
+            self.file_in_use.store(false, Ordering::Relaxed);
+            return Ok(token);
         }
 
         // Try the application default credentials that gcloud stored
@@ -710,6 +712,34 @@ mod tests {
         env::set_var("GOOGLE_ACCESS_TOKEN", "token-two");
         let second = adc.get_token().await.unwrap();
         assert_eq!(second, "token-one");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::significant_drop_tightening)]
+    async fn a_failed_renewal_keeps_the_quota_project() {
+        let _guard = ENV_LOCK.lock().await;
+        reset_env();
+        let mut server = mockito::Server::new_async().await;
+        let reply = r#"{"access_token":"file-token","token_type":"Bearer","expires_in":60}"#;
+        let first = server.mock("POST", "/token").with_body(reply).create_async().await;
+        let directory = tempfile::tempdir().unwrap();
+        let file = serde_json::json!({
+            "type": "authorized_user", "client_id": "id", "client_secret": "secret",
+            "refresh_token": "refresh", "quota_project_id": "billing-project",
+            "token_uri": format!("{}/token", server.url()),
+        });
+        let path = directory.path().join("application_default_credentials.json");
+        std::fs::write(path, file.to_string()).unwrap();
+        env::set_var("CLOUDSDK_CONFIG", directory.path());
+        let adc = from_env().await.unwrap();
+        assert_eq!(adc.get_token().await.unwrap(), "file-token");
+        first.assert_async().await;
+
+        let failed = server.mock("POST", "/token").with_status(503).create_async().await;
+        assert_eq!(adc.get_token().await.unwrap(), "file-token");
+        failed.assert_async().await;
+        assert_eq!(adc.quota_project().await.as_deref(), Some("billing-project"));
+        reset_env();
     }
 
     #[tokio::test]
