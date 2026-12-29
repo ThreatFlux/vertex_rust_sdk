@@ -373,8 +373,10 @@ impl<'a> BatchJobsApi<'a> {
     /// pick another one.
     ///
     /// The job is billable. The request is sent once, without retries. After a
-    /// failure that leaves the outcome open, such as a timeout, check
-    /// [`Self::list`] before trying again.
+    /// failure that leaves the outcome open, such as a timeout, look for the job
+    /// with [`Self::list_in`] in the location where it was to start before you
+    /// try again. [`Self::list`] sees only the client's own location. To know the
+    /// location for certain, name it with [`Self::create_in`].
     ///
     /// # Errors
     ///
@@ -388,25 +390,20 @@ impl<'a> BatchJobsApi<'a> {
             if !is_named && self.client.publisher_location("anthropic").is_none() {
                 location = self.client.location().to_string();
             }
-            if !is_single_region(&location) {
-                return Err(VertexError::configuration(format!(
-                    "Claude batch jobs need a single region, not {location}. \
-                     Set one with BatchJobsApi::create_in and the short model ID."
-                )));
-            }
         }
         self.send(&location, model, job).await
     }
 
     /// Start a job in a given location
     ///
-    /// The request is sent once, as [`Self::create`] explains.
+    /// The request is sent once, as [`Self::create`] explains. After a timeout,
+    /// look for the job with [`Self::list_in`] and the same location.
     ///
     /// # Errors
     ///
     /// Returns an error when the model name or location is invalid, when a full
-    /// model name gives another location, or when the API returns an
-    /// unsuccessful response.
+    /// model name gives another location, when a Claude job is for `global` or a
+    /// multi-region, or when the API returns an unsuccessful response.
     pub async fn create_in(
         &self,
         location: &str,
@@ -512,6 +509,12 @@ impl<'a> BatchJobsApi<'a> {
         model: String,
         job: &BatchPredictionJob,
     ) -> Result<BatchPredictionJob> {
+        if model.starts_with("publishers/anthropic/") && !is_single_region(location) {
+            return Err(VertexError::configuration(format!(
+                "Claude batch jobs need a single region, not {location}. \
+                 Set one with BatchJobsApi::create_in and the short model ID."
+            )));
+        }
         self.jobs().create(location, &BatchPredictionJob { model, ..job.clone() }).await
     }
 }

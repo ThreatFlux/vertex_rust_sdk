@@ -346,7 +346,8 @@ impl<'a> CacheApi<'a> {
     /// cache's model, so that generation requests for that model can read it.
     ///
     /// The request is sent once, without retries, because every cache is billed
-    /// until it expires.
+    /// until it expires. After a timeout, look for the cache with
+    /// [`Self::list_caches_in`] in that location before you try again.
     ///
     /// # Errors
     ///

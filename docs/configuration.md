@@ -243,9 +243,10 @@ A context cache is created in the location of its model, by the same rules. A
 bare cache ID in a generation request also means that location. The other cache
 methods look up a bare ID in the primary region, so pass them the full name.
 
-Batch and tuning jobs follow a full model name, too. Claude batch jobs need a
-single region: without a configured or named location for Claude they start in the
-primary region, and with one that is no single region they are refused.
+Batch and tuning jobs follow a full model name and `publisher_locations`, too.
+Claude batch jobs need a single region: without a configured or named location for
+Claude they start in the primary region, and with one that is no single region
+they are refused. Tuning jobs otherwise start in the primary region.
 Interactions run in the location that `publisher_locations` sets for `google`, or
 in a primary region of `us` or `eu`, and otherwise in `global`.
 
@@ -266,7 +267,9 @@ Automatic retries occur only when the service returns one of these statuses:
 
 Prediction calls, new interactions, caches, batch jobs and tuning jobs, deletions
 and cache updates are sent only once, whatever the status, so that a retry cannot
-start a second billable job or repeat a change. No call follows a redirect.
+start a second billable job or repeat a change. After a timeout, look for a new
+job or cache with `list_in` or `list_caches_in` in the location where it was to
+start, because the plain `list` methods see only the primary region. No call follows a redirect.
 
 `max_retries` counts retries after the initial request. A value of `0` disables
 automatic retries. Numeric `Retry-After` seconds are honored. Otherwise delays

@@ -542,21 +542,29 @@ impl<'a> TuningJobsApi<'a> {
 
     /// Start a tuning job
     ///
-    /// The job runs in the client's location, or in the one that the full name
-    /// of its base model or of the tuned model it starts from gives. The tuned
-    /// model and its endpoint stay there.
+    /// The job runs in the location that the full name of its base model or of
+    /// the tuned model it starts from gives, otherwise in the one that
+    /// `publisher_locations` sets for the base model's publisher, and otherwise in
+    /// the client's location. The tuned model and its endpoint stay there.
     ///
     /// The job is billable. The request is sent once, without retries. After a
-    /// failure that leaves the outcome open, such as a timeout, check
-    /// [`Self::list`] before trying again.
+    /// failure that leaves the outcome open, such as a timeout, look for the job
+    /// with [`Self::list_in`] in that location before you try again.
+    /// [`Self::list`] sees only the client's own location.
     ///
     /// # Errors
     ///
     /// Returns an error when the name of the model to start from is invalid or
     /// gives another project, or when the API returns an unsuccessful response.
     pub async fn create(&self, job: &TuningJob) -> Result<TuningJob> {
-        let named = self.named_location(job)?;
-        let location = named.as_deref().unwrap_or_else(|| self.client.location());
+        let location = match (self.named_location(job)?, &job.base_model) {
+            (Some(named), _) => Some(named),
+            (None, Some(model)) => {
+                self.client.publisher_location(ModelDescriptor::parse(model)?.publisher())
+            }
+            (None, None) => None,
+        };
+        let location = location.as_deref().unwrap_or_else(|| self.client.location());
         self.jobs().create(location, job).await
     }
 
@@ -577,7 +585,8 @@ impl<'a> TuningJobsApi<'a> {
 
     /// Start a tuning job in a given location
     ///
-    /// The request is sent once, as [`Self::create`] explains.
+    /// The request is sent once, as [`Self::create`] explains. After a timeout,
+    /// look for the job with [`Self::list_in`] and the same location.
     ///
     /// # Errors
     ///

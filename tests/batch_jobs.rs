@@ -124,7 +124,17 @@ async fn claude_jobs_need_a_single_region() {
         BatchOutputConfig::bigquery("bq://p.d.answers"),
     );
 
-    client(&server).await.batch_jobs().create(&job).await.unwrap();
+    let default = client(&server).await;
+    default.batch_jobs().create(&job).await.unwrap();
+    let refused = server
+        .mock("POST", Matcher::Regex("/locations/(global|us|eu)/batchPredictionJobs$".into()))
+        .expect(0)
+        .create_async()
+        .await;
+    for location in ["global", "us", "EU"] {
+        let error = default.batch_jobs().create_in(location, &job).await.unwrap_err();
+        assert!(error.to_string().contains("single region"), "{location}: {error}");
+    }
     for region in ["global", "us", "eu"] {
         let client = client_in(&server, region).await;
         let error = client.batch_jobs().create(&job).await.unwrap_err();
@@ -133,8 +143,9 @@ async fn claude_jobs_need_a_single_region() {
             client.batch_jobs().create_in("europe-west1", &job).await.unwrap();
         }
     }
-    regional.assert_async().await;
-    chosen.assert_async().await;
+    for mock in [regional, chosen, refused] {
+        mock.assert_async().await;
+    }
 }
 
 #[tokio::test]

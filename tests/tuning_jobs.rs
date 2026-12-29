@@ -275,3 +275,23 @@ async fn a_full_base_model_name_decides_where_the_job_runs() {
     assert!(error.to_string().contains("names other"), "{error}");
     create.assert_async().await;
 }
+
+#[tokio::test]
+async fn a_configured_publisher_location_decides_where_a_job_runs() {
+    let mut server = Server::new_async().await;
+    let create = server
+        .mock("POST", "/v1/projects/test-project/locations/europe-west4/tuningJobs")
+        .with_body("{}")
+        .create_async()
+        .await;
+    let config = Config {
+        project_id: "test-project".into(),
+        base_url_override: Some(server.url()),
+        publisher_locations: [("google".to_string(), "europe-west4".to_string())].into(),
+        ..Config::default()
+    };
+    let client =
+        VertexClient::with_config_and_auth_provider(config, Box::new(TestAuth)).await.unwrap();
+    client.tuning_jobs().create(&TuningJob::new("gemini-3.8-flash")).await.unwrap();
+    create.assert_async().await;
+}
