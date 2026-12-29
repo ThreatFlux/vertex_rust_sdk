@@ -125,6 +125,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking:** `ToolConfig::function_calling_config` is optional. Wrap it in
   `Some`, or use `ToolConfig::with_config`.
 
+### Token counting
+
+- `count_request_tokens` counts a whole generation request. `CountTokensRequest`
+  has fields for the system instruction, tools and generation configuration, and
+  the response reports billable characters and tokens by modality.
+- `compute_tokens` lists the tokens of a text.
+- **Breaking:** `CountTokensRequest` and `CountTokensResponse` have new fields
+  and implement `Default`.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's

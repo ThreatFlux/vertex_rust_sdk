@@ -3,8 +3,8 @@
 use crate::types::{
     Candidate, CodeExecutionResult, Content, ExecutableCode, FinishReason, FunctionCall,
     FunctionCallingConfig, GenerationConfig, GroundingChunk, GroundingConfig, GroundingMetadata,
-    GroundingSupport, Part, PromptFeedback, RequestMetadata, SafetySetting, Tool, ToolConfig,
-    UsageMetadata,
+    GroundingSupport, ModalityTokenCount, Part, PromptFeedback, RequestMetadata, SafetySetting,
+    Tool, ToolConfig, UsageMetadata,
 };
 use crate::Timestamp;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -604,32 +604,89 @@ impl GenerateContentResponse {
 }
 
 /// Request to count tokens
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Set the same system instruction, tools, and generation configuration as in
+/// the request that you plan to send, because they count too. Use
+/// [`VertexClient::count_request_tokens`](crate::VertexClient::count_request_tokens)
+/// to count a [`GenerateContentRequest`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CountTokensRequest {
     /// Input content
+    #[serde(default)]
     pub contents: Vec<Content>,
+    /// System instruction
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_instruction: Option<Content>,
+    /// Tools
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<Tool>>,
+    /// Generation configuration, whose response schema counts
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation_config: Option<GenerationConfig>,
 }
 
 impl CountTokensRequest {
     /// Create a new request with a single text prompt
     #[must_use]
     pub fn new<S: Into<String>>(prompt: S) -> Self {
-        Self { contents: vec![Content::user_text(prompt)] }
+        Self::with_contents(vec![Content::user_text(prompt)])
     }
 
     /// Create a new request with multiple contents
     #[must_use]
     pub const fn with_contents(contents: Vec<Content>) -> Self {
-        Self { contents }
+        Self { contents, system_instruction: None, tools: None, generation_config: None }
+    }
+}
+
+impl From<&GenerateContentRequest> for CountTokensRequest {
+    fn from(request: &GenerateContentRequest) -> Self {
+        Self {
+            contents: request.contents.clone(),
+            system_instruction: request.system_instruction.clone(),
+            tools: request.tools.clone(),
+            generation_config: request.generation_config.clone(),
+        }
     }
 }
 
 /// Response from count tokens
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CountTokensResponse {
     /// Total number of tokens
-    #[serde(rename = "totalTokens")]
+    #[serde(default)]
     pub total_tokens: i32,
+    /// Number of billable characters, for models that are billed that way
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_billable_characters: Option<i32>,
+    /// Tokens by modality
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompt_tokens_details: Vec<ModalityTokenCount>,
+}
+
+/// Response from compute tokens
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputeTokensResponse {
+    /// Tokens of each content in the request
+    #[serde(default)]
+    pub tokens_info: Vec<TokensInfo>,
+}
+
+/// Tokens of one content
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TokensInfo {
+    /// Role of the content
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Token IDs
+    #[serde(deserialize_with = "crate::int64::list")]
+    pub token_ids: Vec<i64>,
+    /// Bytes of each token, in base64
+    pub tokens: Vec<String>,
 }
 
 /// Streaming response chunk

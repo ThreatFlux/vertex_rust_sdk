@@ -377,7 +377,7 @@ impl TokenCountBuilder {
     /// Build the token counting request
     #[must_use]
     pub fn build(self) -> CountTokensRequest {
-        CountTokensRequest { contents: self.contents }
+        CountTokensRequest::with_contents(self.contents)
     }
 }
 
