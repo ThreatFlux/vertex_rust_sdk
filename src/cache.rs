@@ -471,7 +471,7 @@ impl<'a> CacheApi<'a> {
     }
 }
 
-async fn check_status(response: Response, action: &str) -> Result<Response> {
+pub(crate) async fn check_status(response: Response, action: &str) -> Result<Response> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
@@ -483,7 +483,7 @@ async fn check_status(response: Response, action: &str) -> Result<Response> {
     })
 }
 
-async fn decode<T: DeserializeOwned>(response: Response, action: &str) -> Result<T> {
+pub(crate) async fn decode<T: DeserializeOwned>(response: Response, action: &str) -> Result<T> {
     check_status(response, action).await?.json().await.map_err(VertexError::Request)
 }
 

@@ -18,6 +18,10 @@ impl Int64 {
     }
 }
 
+pub fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    Int64::deserialize(deserializer)?.value()
+}
+
 pub fn list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<i64>, D::Error> {
     Vec::<Int64>::deserialize(deserializer)?.into_iter().map(Int64::value).collect()
 }

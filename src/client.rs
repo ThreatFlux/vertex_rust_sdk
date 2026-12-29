@@ -42,6 +42,11 @@ impl ModelRequestContext {
         let end = self.resource_path.match_indices('/').nth(3).map(|(index, _)| index);
         &self.resource_path[..end.unwrap_or(self.resource_path.len())]
     }
+
+    /// The location that holds the model.
+    pub(crate) fn location(&self) -> &str {
+        self.parent().rsplit('/').next().unwrap_or_default()
+    }
 }
 
 impl VertexClient {
@@ -283,6 +288,12 @@ impl VertexClient {
     #[allow(clippy::missing_const_for_fn)]
     pub fn cache(&self) -> crate::cache::CacheApi<'_> {
         crate::cache::CacheApi::new(self)
+    }
+
+    /// Get the batch prediction jobs API
+    #[must_use]
+    pub const fn batch_jobs(&self) -> crate::batch::BatchJobsApi<'_> {
+        crate::batch::BatchJobsApi::new(self)
     }
 
     /// Add the credentials to a request.
