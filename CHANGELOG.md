@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code.
+
 ### Context caching
 
 - **Breaking:** `CacheApi::create_cache` needs the model that the cache is for,

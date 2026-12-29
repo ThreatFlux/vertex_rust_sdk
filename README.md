@@ -16,8 +16,9 @@ line applications.
 > This is a community-maintained ThreatFlux project. It is not an official
 > Google, Google Cloud, Vertex AI, Gemini, Anthropic, or Claude SDK.
 
-The crate is pre-1.0, so minor releases may include public API changes. Review
-the [changelog](CHANGELOG.md) when upgrading.
+A release that breaks the public API gets a new major version. 2.0 is one: read
+the [2.0 migration guide](docs/2.0-migration.md) before you upgrade from 1.x, and
+the [changelog](CHANGELOG.md) for every change.
 
 ## Why this SDK?
 
@@ -31,6 +32,28 @@ the [changelog](CHANGELOG.md) when upgrading.
 
 See the [API coverage guide](docs/api-coverage.md) for implemented operations
 and known scope boundaries.
+
+## New in 2.0
+
+- Requests: more built-in tools (URL context, Google Maps, computer use, Vertex AI
+  Search, RAG Engine and further web searches), response formats, seed, penalties,
+  log probabilities, labels, Model Armor and options on media parts. `with_extra`
+  and `Tool::Other` send what the SDK has no field for.
+- Replies: block reasons, thinking and cached token counts, response IDs, quoted
+  sources, and grounding sources on each candidate. An unknown kind of part,
+  block or event no longer fails the reply.
+- Context caching: caches name their model and are created where it is served.
+- Token counting: `count_request_tokens` counts a whole request, and
+  `compute_tokens` lists the tokens of a text.
+- Interactions: stream, resume, cancel and delete.
+- Sign-in: user, service account, impersonated and federated credential files,
+  gcloud's application default credentials, and quota projects.
+- Models: Claude runs in `global` by default, and
+  `ModelInfo::retirement_date` gives announced shutdown dates.
+
+<!-- TODO batch/tuning -->
+<!-- TODO claude extras -->
+<!-- TODO publisher config -->
 
 ## Quick start
 
@@ -57,8 +80,8 @@ These commands let Cargo record the current compatible releases in your
 application's manifest and lockfile instead of duplicating a version number
 that can become stale in this README.
 
-Configure a project, location, and model. The gcloud fallback uses the active
-gcloud CLI identity, so verify that `gcloud auth print-access-token` succeeds:
+Configure a project, location, and model. On a development machine, the gcloud
+CLI can provide the credentials:
 
 ```bash
 gcloud auth login
@@ -68,6 +91,11 @@ export VERTEX_PROJECT_ID="your-project-id"
 export VERTEX_REGION="us-central1"
 export VERTEX_MODEL="a-model-available-in-that-location"
 ```
+
+If this machine also has gcloud's application default credentials, the SDK uses
+those before the account of the gcloud CLI. Elsewhere, set
+`GOOGLE_APPLICATION_CREDENTIALS` to a credential file of any supported type. See
+the [sign-in order](docs/configuration.md#authentication).
 
 In that application, save the following complete program as `src/main.rs`.
 The code is kept identical to [`examples/quickstart.rs`](examples/quickstart.rs)
@@ -107,8 +135,9 @@ From a clone of this repository, run the synchronized example with:
 cargo run --example quickstart --no-default-features
 ```
 
-Client construction validates configuration but fetches credentials lazily on
-the first API request. See [authentication and configuration](docs/configuration.md)
+Client construction validates the configuration and reads a credential file if
+there is one. It fetches the first token on the first API request. See
+[authentication and configuration](docs/configuration.md)
 before deploying to production.
 
 ## API coverage
@@ -117,23 +146,29 @@ before deploying to production.
 | --- | --- | --- |
 | Content generation | `VertexClient::generate_content` | Implemented |
 | Server-sent event streaming | `VertexClient::stream_generate_content` | Implemented |
+| Built-in tools | `Tool`, `GenerateContentRequest::with_tool` | Implemented |
 | Tools and function calling | `GenerateContentRequest`, `FunctionBuilder`, `execute_function_calling_flow` | Implemented |
 | Structured output, grounding, safety, and thinking request types | `types` module | Implemented |
 | Text and multimodal embeddings | `VertexClient::embed`, `VertexClient::embed_content` | Implemented |
-| Token counting | `VertexClient::count_tokens`, `count_text_tokens` | Implemented |
+| Token counting | `VertexClient::count_request_tokens`, `count_tokens`, `count_text_tokens`, `compute_tokens` | Implemented for Gemini |
 | Multi-turn chat helpers | `ChatConversation`, `chat_with_context`, `stream_chat` | Implemented |
 | Context caching | `VertexClient::cache` | Implemented |
 | Models and locations | `VertexClient::models` | Implemented; see discovery caveat below |
 | Claude on Vertex | `claude_message`, `claude_stream` | Implemented |
 | Gemini Live | `VertexClient::connect_live`, `LiveSession` | Bidirectional WebSocket with JSON messages |
-| Gemini Omni and Lyria 3 | `create_interaction`, `get_interaction` | JSON requests and background result retrieval |
+| Interactions (Gemini Omni, Lyria 3) | `create_interaction`, `create_interaction_stream`, `stream_interaction`, `get_interaction`, `cancel_interaction`, `delete_interaction` | JSON requests, with streaming and background results |
 | Managed Gemma | `chat_completions`, `stream_chat_completions` | OpenAI-compatible JSON requests |
 | Veo, Lyria 2, and Virtual Try-On | `predict`, `predict_long_running`, `fetch_predict_operation` | JSON prediction requests |
 | Command-line applications | `vertex`, `vertex-chat`, `vertex-test` | Optional `cli` feature |
 
+<!-- TODO batch/tuning -->
+<!-- TODO publisher config -->
+
 `ModelsApi::get_gemini_models` returns a built-in snapshot; it is not live
 service discovery. Prefer service-backed listing methods when current project
-availability matters. Coverage describes SDK code, not entitlement or model
+availability matters. Vertex does not report generation methods, so
+`get_models_with_features` takes those from the snapshot. Coverage describes SDK
+code, not entitlement or model
 availability in a particular project or region.
 
 The detailed [coverage matrix](docs/api-coverage.md) also lists intentionally
@@ -146,28 +181,34 @@ ID explicitly to use a different Gemini or Claude release.
 
 | Models | Example IDs | SDK entry point |
 | --- | --- | --- |
-| Gemini 4 and Flash | `gemini-4-carbon`, `gemini-4-argon`, `gemini-3.8-flash`, `gemini-3.5-flash-lite` | `generate_content`, `stream_generate_content` |
-| Gemini image and speech | `gemini-nano-banana-2.1`, `gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, `gemini-3.5-transcribe` | `generate_content` with model-specific `GenerationConfig` |
-| Gemini Live | `gemini-3.8-live` | `connect_live` |
+| Gemini 4, Helium and Flash | `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-argon`, `gemini-helium`, `gemini-3.8-flash`, `gemini-3.5-flash-lite` | `generate_content`, `stream_generate_content` |
+| Gemini image and speech | `gemini-nano-banana-3`, `gemini-nano-banana-2.1`, `gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, `gemini-3.5-transcribe` | `generate_content` with model-specific `GenerationConfig` |
+| Gemini Live | `gemini-3.8-live`, `gemini-robotics-er-2-streaming-preview` | `connect_live` |
 | Gemini Embedding 2 | `gemini-embedding-2` | `embed` for text, `embed_content` for multimodal input |
-| Video and music | `gemini-omni-1.2-flash`, `lyria-3-pro-preview`, `veo-3.1-generate-001` | `create_interaction` for Omni and Lyria 3, `predict_long_running` for Veo |
-| Claude | `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` | `claude_message`, `claude_stream` |
+| Video and music | `gemini-omni-1.2-flash`, `lyria-3-pro-preview`, `veo-3.1-generate-001` | `create_interaction` or `create_interaction_stream` for Omni and Lyria 3, `predict_long_running` for Veo |
+| Claude | `claude-opus-5-5`, `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-fable-5-2` | `claude_message`, `claude_stream` |
 | Managed Gemma 4 | `google/gemma-4-26b-a4b-it-maas` | `chat_completions`, `stream_chat_completions` |
 
 The SDK also recognizes allowlisted variants such as the Gemini 4 cyber models
 and Claude Mythos 5. Check project access and supported regions before using
-them. See [Google's model catalog](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/google-models)
+them. `get_model_info(id)` returns what the SDK knows about a model, including its
+announced shutdown date from `ModelInfo::retirement_date`. See
+[Google's model catalog](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/google-models)
 and [Anthropic's Google Cloud model reference](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed).
 
 ```bash
 vertex generate --model gemini-4-argon --thinking-level medium "Explain DNS caching"
-vertex-test generate --model claude-sonnet-5-5 --prompt "Explain DNS caching"
+vertex-test generate --model claude-sonnet-5-6 --prompt "Explain DNS caching"
 ```
 
 Add `--web-search` to `vertex-test generate` or `vertex-test stream` to request
-Claude web search when your Google Cloud organization allows it. For Gemini 4
-and Gemini 3.8 Flash, use `thinking_level` for reasoning control. Those models
-use provider defaults for sampling.
+Claude web search when your Google Cloud organization allows it. For Gemini 4,
+Gemini Helium and Gemini 3.8 Flash, use `thinking_level` for reasoning control.
+`xhigh` is for Gemini 4 Hydrogen and Neon and Gemini Helium.
+
+The SDK leaves `temperature`, `top_p` and `top_k` out of requests to these models,
+and to Gemini 3.7 Flash, 3.6 Flash, 3.5 Flash-Lite and Nano Banana 3. They use the
+provider's sampling defaults, even when a request sets its own values.
 
 ## Common examples
 
@@ -239,7 +280,8 @@ vertex-test --help
 ```
 
 Use runtime help as the authoritative command reference. [`CLI.md`](CLI.md)
-provides a longer guide to the interactive `vertex-chat` binary.
+provides a longer guide to the interactive `vertex-chat` binary and covers the
+main options of the other two.
 
 ## Container runtime
 
@@ -261,9 +303,10 @@ artifact validation.
 
 - [API reference](https://docs.rs/threatflux-vertex-rust-sdk)
 - [API coverage and boundaries](docs/api-coverage.md)
-- [Current API feature audit and implementation plan](docs/sdk-feature-audit.md)
+- [API feature audit and its current status](docs/sdk-feature-audit.md)
 - [Authentication, configuration, retries, and security](docs/configuration.md)
-- [Interactive chat CLI](CLI.md)
+- [Migrating to 2.0](docs/2.0-migration.md)
+- [Command-line applications](CLI.md)
 - [Contributing guide](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)

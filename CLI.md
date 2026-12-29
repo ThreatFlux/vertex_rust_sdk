@@ -1,6 +1,8 @@
 # Vertex AI Chat CLI
 
-Interactive command-line chat interface for testing the Vertex AI SDK.
+Interactive command-line chat interface for testing the Vertex AI SDK. The
+`vertex` and `vertex-test` programs are described
+[at the end](#other-command-line-programs).
 
 ## Build
 
@@ -17,24 +19,23 @@ cargo build --release --bin vertex-chat --features cli
 ### Authentication
 
 The CLI uses the same authentication resolution as the library. For local
-development, authenticate the gcloud CLI identity that the SDK invokes and
-verify token output:
+development, create application default credentials:
 
 ```bash
-gcloud auth login
-gcloud auth print-access-token >/dev/null
+gcloud auth application-default login
 ```
 
-For a service-account key file:
+Without them, the CLI uses the account that `gcloud auth login` set.
+
+For a service account key or another credential file:
 
 ```bash
-export GOOGLE_APPLICATION_CREDENTIALS="/path/to/service-account-key.json"
+export GOOGLE_APPLICATION_CREDENTIALS="/path/to/credentials.json"
 ```
 
-The SDK does not currently read the local ADC JSON file created by
-`gcloud auth application-default login`. See the
-[authentication guide](docs/configuration.md#authentication) for exact
-precedence, workload identity guidance, and secret-handling cautions.
+See the [authentication guide](docs/configuration.md#authentication) for the
+exact order, the supported file types, quota projects, and secret-handling
+cautions.
 
 ### Project Configuration
 
@@ -147,6 +148,10 @@ You: Tell me a creative story
 Assistant: Once upon a time in a digital realm...
 ```
 
+The default model, `gemini-3.8-flash`, and other current Gemini models use the
+provider's sampling defaults. For them, the SDK leaves the temperature out of the
+request, so this setting has no effect.
+
 ## Token Usage
 
 The CLI displays token usage after each response:
@@ -164,21 +169,17 @@ The CLI displays token usage after each response:
 ### Authentication Errors
 
 ```text
-Error creating client: Authentication { message: "..." }
-
-Make sure one supported token source is available. For example:
-  gcloud auth login
-  gcloud auth print-access-token
-
-Or set GOOGLE_APPLICATION_CREDENTIALS to a service-account key file.
+Error: Authentication failed: No credentials found. Set GOOGLE_ACCESS_TOKEN or
+GOOGLE_APPLICATION_CREDENTIALS, or run gcloud auth application-default login.
 ```
 
-**Solution**: Verify your GCP credentials are set correctly.
+**Solution**: Provide one of the credentials that the message names. A
+credential file that cannot be loaded stops the CLI at the start instead.
 
 ### Project Not Found
 
 ```text
-thread 'main' panicked at: Project ID required (--project or VERTEX_PROJECT env var)
+Error: Project ID required (--project or VERTEX_PROJECT)
 ```
 
 **Solution**: Provide project ID via `--project` flag or `VERTEX_PROJECT` environment variable.
@@ -186,7 +187,7 @@ thread 'main' panicked at: Project ID required (--project or VERTEX_PROJECT env 
 ### Model Not Available
 
 ```text
-Error: Api { message: "Status 404: Model not found", code: "404" }
+Error: HTTP error: 404 - ...
 ```
 
 **Solution**: Check that the model ID is enabled for the project and available
@@ -197,7 +198,7 @@ current project availability, then pass the chosen ID with `--model`.
 ### Rate Limiting
 
 ```text
-Error: Api { message: "Status 429: Resource exhausted", code: "429" }
+Error: HTTP error: 429 - ...
 ```
 
 **Solution**: Wait a moment before continuing. Consider reducing request frequency.
@@ -245,7 +246,7 @@ See [`src/bin/chat.rs`](src/bin/chat.rs) for implementation details.
 
 ## Streaming Support
 
-The CLI now supports **real-time streaming** of responses! Tokens are displayed as they're generated, providing a more
+The CLI supports **real-time streaming** of responses. Tokens are displayed as they're generated, providing a more
 interactive experience.
 
 ### How It Works
@@ -282,3 +283,57 @@ The streaming implementation uses Server-Sent Events (SSE) with the Vertex AI AP
   interactive chat command loop.
 - Context caching is available in the library and `vertex` CLI, not in the
   interactive chat command loop.
+
+## Other command-line programs
+
+Both programs read `VERTEX_PROJECT_ID`, `VERTEX_REGION` and the other variables in
+the [configuration guide](docs/configuration.md), not `VERTEX_PROJECT`. Run them
+with `--help` for every option.
+
+### `vertex`
+
+#### Context caches
+
+```bash
+vertex cache create --file handbook.txt --name handbook --model gemini-3.8-flash
+vertex cache list --location global
+vertex cache get projects/PROJECT/locations/global/cachedContents/CACHE_ID
+vertex generate --cache CACHE_ID "Summarize the travel rules"
+```
+
+- `cache create` takes the model that the cache is for with `--model` (`-m`). The
+  default is `gemini-3.8-flash`. The cache is created where that model is served.
+- `cache list` takes `--location` (`-l`). Without it, the command lists the
+  location that serves the default model, which is usually `global`.
+- `cache get`, `cache delete` and `cache update` take the full name that the
+  other commands print. A bare ID means the configured region, so for a cache in
+  `global` add `--region global`.
+- `generate --cache` takes the full name or the ID. Use the model that the cache
+  is for.
+
+#### Thinking levels
+
+`generate`, `stream` and `thinking-demo` take `--thinking-level` with `minimal`,
+`low`, `medium`, `high` or `xhigh`. Each model accepts only some of them, and the
+command refuses a level that it knows the model lacks.
+
+| Levels | Models |
+| --- | --- |
+| `low` to `xhigh` | Gemini 4 Hydrogen and Neon |
+| `minimal` to `xhigh` | Gemini Helium |
+| `low` to `high` | Gemini 4 Carbon and Argon, Gemini 3.8 Flash and 3.7 Flash |
+| `minimal` to `high` | Gemini 3.6 Flash, 3.5 Flash and 3.5 Flash-Lite |
+
+Gemini 2.5 models take `--thinking-budget` instead. The two options cannot be
+combined.
+
+<!-- TODO batch/tuning -->
+
+### `vertex-test`
+
+`vertex-test test-default-model` sends one prompt to the SDK's default model,
+`gemini-3.8-flash`. `--prompt` changes the prompt. The command used to be called
+`test-gemini2-flash`, and that name still works.
+
+`generate`, `stream`, `function` and `all` use the same default model. Pass
+`--model` for another one, such as a Claude model with `generate` or `stream`.

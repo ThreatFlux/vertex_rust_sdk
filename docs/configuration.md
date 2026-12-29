@@ -29,35 +29,81 @@ implemented.
 
 1. If `GCP_PRIVATE_KEY`, `GCP_CLIENT_EMAIL`, and `GCP_CLIENT_ID` are all set,
    `EnvAuth` signs a service-account JWT and exchanges it for a token.
-2. If `GOOGLE_APPLICATION_CREDENTIALS` is set, `ServiceAccountAuth` reads that
-   file as a service-account key JSON document.
+2. If `GOOGLE_APPLICATION_CREDENTIALS` is set, `CredentialFileAuth` reads that
+   file. It can be of any [supported type](#credential-files).
 3. Otherwise, `ApplicationDefaultCredentials` is constructed. When a token is
-   first needed, it tries:
+   first needed, it takes the first of these that gives one:
 
    1. `GOOGLE_ACCESS_TOKEN`.
-   2. The active gcloud CLI identity through `gcloud auth print-access-token`.
-   3. The Google Cloud metadata service for the attached default service
+   2. The application default credentials file that
+      `gcloud auth application-default login` writes.
+   3. The active gcloud CLI identity through `gcloud auth print-access-token`.
+   4. The Google Cloud metadata service for the attached default service
       account.
 
 Partial inline service-account variables do not select `EnvAuth`; resolution
-continues to the next source. Client construction is lazy: the fallback
-provider can be constructed successfully even when no token source will work,
-and the first API request then returns an authentication error.
+continues to the next source.
+
+Creating a client reads the credential file but fetches no token. A file that
+`GOOGLE_APPLICATION_CREDENTIALS` names and that cannot be used fails there, with
+no fallback. The provider in step 3 can be created even when no token source will
+work, and the first API request then returns an authentication error.
+
+### Credential files
+
+`CredentialFileAuth` reads these types, from `GOOGLE_APPLICATION_CREDENTIALS` or
+through `from_file` and `from_json`:
+
+| `type` in the file | Where it comes from |
+| --- | --- |
+| `authorized_user` | `gcloud auth application-default login` |
+| `service_account` | A service account key |
+| `impersonated_service_account` | `gcloud auth application-default login --impersonate-service-account` |
+| `external_account` | Workload or workforce identity federation, with a subject token from a file or a URL |
+| `external_account_authorized_user` | A workforce user who signed in with gcloud |
+
+These sources are not supported, and loading such a file returns an error:
+
+- Federation from AWS (`environment_id`), from an executable or with a
+  certificate.
+- Impersonation whose source credentials impersonate another account.
+
+A federation file names the addresses that receive tokens. Load only files from
+a source you trust. The addresses that receive credentials must use HTTPS, except
+on the local machine.
 
 ### Local gcloud behavior
 
-For this release, verify the authentication mechanism the SDK actually calls:
+gcloud keeps two sign-ins, which can belong to different accounts. Google Cloud
+documents the
+[difference](https://cloud.google.com/docs/authentication/provide-credentials-adc).
+The SDK prefers the first:
 
 ```bash
-gcloud auth login
-gcloud auth print-access-token >/dev/null
+gcloud auth application-default login   # writes the file that the SDK reads
+gcloud auth login                       # signs in the gcloud CLI itself
 ```
 
-The `ApplicationDefaultCredentials` type does **not** currently read the local
-ADC JSON file created by `gcloud auth application-default login`. Google Cloud
-documents the distinction between gcloud CLI credentials and
-[Application Default Credentials](https://cloud.google.com/docs/authentication/provide-credentials-adc).
-Do not assume that configuring local ADC alone configures this SDK.
+The file is `application_default_credentials.json` in `CLOUDSDK_CONFIG` when that
+is set, and otherwise in `~/.config/gcloud`, or `%APPDATA%\gcloud` on Windows. If
+it cannot be read or gives no token, the SDK writes a `tracing` warning and goes
+on to the gcloud CLI. Earlier releases ignored the file; see the
+[2.0 migration guide](2.0-migration.md#sign-in-with-gcloud).
+
+### Quota project
+
+Quota and billing can count against a project other than the one in the request
+path. The client sends it as `x-goog-user-project`, from the first of these:
+
+1. `GOOGLE_CLOUD_QUOTA_PROJECT`.
+2. `quota_project_id` in the credential file that gave the token.
+
+Without either, it sends no such header. The inline service-account variables
+(`EnvAuth`) and a `ServiceAccountAuth` that you construct yourself send none, even
+when the variable is set. A custom provider can return a project from
+`AuthProvider::quota_project`.
+
+### Custom providers
 
 If another credential strategy is required, implement `AuthProvider` and pass
 it with `VertexClientBuilder::with_auth_provider` or
@@ -67,15 +113,15 @@ it with `VertexClientBuilder::with_auth_provider` or
 
 - Prefer an attached, least-privilege service account on Google Cloud so the
   metadata-service fallback can provide short-lived tokens.
-- Prefer a custom short-lived credential provider over downloadable service
-  account keys outside Google Cloud.
+- Outside Google Cloud, prefer workload identity federation or a custom provider
+  of short-lived credentials over downloadable service account keys.
 - If a key file is unavoidable, store it outside the repository, restrict file
   permissions, rotate it, and set `GOOGLE_APPLICATION_CREDENTIALS` to its path.
-- Treat `GOOGLE_ACCESS_TOKEN`, `GCP_PRIVATE_KEY`, and service-account JSON as
+- Treat `GOOGLE_ACCESS_TOKEN`, `GCP_PRIVATE_KEY`, and credential files as
   secrets. Never commit them, put them in CLI arguments, or include them in
   diagnostic output.
 - The project used in request paths comes from `Config`; it is not copied from
-  the service-account key. Configure the intended project explicitly.
+  the credential file. Configure the intended project explicitly.
 
 Token providers cache tokens and refresh them before their modeled expiry.
 Tokens sourced from `GOOGLE_ACCESS_TOKEN` or gcloud are treated as valid for one
@@ -125,6 +171,8 @@ The `Config::new()` helper reads a smaller subset than `Config::from_env()`.
 Use `from_env()` when environment-driven timeout, API-version, and debug
 settings are expected.
 
+<!-- TODO publisher config -->
+
 ## Explicit configuration
 
 Construct `Config` directly when deployment configuration should not come from
@@ -163,10 +211,15 @@ then the model's default. Every Claude model defaults to `global`, because
 regional endpoints only serve older Claude models. Gemini generation models from
 Gemini 3 on also default to `global`, including IDs that this release does not
 know. An explicit `us-east5` for Anthropic, which earlier releases inserted by
-default, still means the default. The SDK uses the `aiplatform.us.rep.googleapis.com`
-and `aiplatform.eu.rep.googleapis.com` hosts for multi-region requests. Some
-recognized model IDs also have version rules. Use `VertexClient::context_for_model` with a `ModelDescriptor` to
-inspect the endpoint and resource path the SDK will use before making a request.
+default, still means the default. The SDK uses the
+`aiplatform.us.rep.googleapis.com` and `aiplatform.eu.rep.googleapis.com` hosts
+for multi-region requests. Some recognized model IDs also have version rules. Use
+`VertexClient::context_for_model` with a `ModelDescriptor` to inspect the endpoint
+and resource path the SDK will use before making a request.
+
+A context cache is created in the location of its model, by the same rules. A
+bare cache ID in a generation request also means that location. The other cache
+methods look up a bare ID in the primary region, so pass them the full name.
 Do not derive current provider availability from these routing rules.
 
 ## Timeouts and retries
@@ -181,6 +234,10 @@ Automatic retries occur only when the service returns one of these statuses:
 - `502 Bad Gateway`
 - `503 Service Unavailable`
 - `504 Gateway Timeout`
+
+Prediction calls, new interactions, deletions and cache updates are sent only once,
+whatever the status, so that a retry cannot start a second billable job or repeat
+a change.
 
 `max_retries` counts retries after the initial request. A value of `0` disables
 automatic retries. Numeric `Retry-After` seconds are honored. Otherwise delays

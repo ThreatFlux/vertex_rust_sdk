@@ -9,34 +9,38 @@ from provider model catalogs, quotas, and regional availability.
 > handling for the operation. It does not mean every model supports that
 > operation or that a project is entitled to use it.
 
-Last audited **2026-10-05**. The [feature audit and proposed implementation
-plan](sdk-feature-audit.md) compares this surface with current provider schemas.
-Several existing wire paths are incomplete or incorrect; the modernization
-change documents those gaps without implementing the follow-up plan.
+Last updated **2026-12-29** for release 2.0. The [feature
+audit](sdk-feature-audit.md) of 2026-10-05 compares this surface with the
+provider schemas and shows which of its findings are fixed. The [2.0 migration
+guide](2.0-migration.md) lists the breaking changes.
 
 ## Implemented surface
 
 | Capability | Public entry points | Endpoint shape | Notes |
 | --- | --- | --- | --- |
-| Client construction | `VertexClient`, `VertexClientBuilder`, `Config` | N/A | Async client with timeout/retries/project/region settings; requests hard-code API versions and selected model names override locations |
-| Authentication | `AuthProvider`, `from_env`, `EnvAuth`, `ServiceAccountAuth`, `ApplicationDefaultCredentials` | OAuth token and metadata endpoints | Bearer-token authentication; built-in ADC does not cover the standard local ADC file or all credential-file types; exact current precedence is in the [configuration guide](configuration.md#authentication) |
-| Content generation | `generate_content`, `GenerateContentRequest` | `:generateContent` | Supports modern thinking levels and multimodal output. Replay original model `Content` to preserve thought signatures. Gemini 4 long decodes use `generate_content_segment` with the returned continuation token |
+| Client construction | `VertexClient`, `VertexClientBuilder`, `Config` | N/A | Async client with timeout, retry, project and region settings. `Config::api_version` applies to content generation and token counting; other operations choose their version. Models have [default locations](configuration.md#publisher-and-model-routing) that settings can override |
+| Authentication | `AuthProvider`, `from_env`, `EnvAuth`, `CredentialFileAuth`, `ServiceAccountAuth`, `ApplicationDefaultCredentials` | OAuth token, token exchange, impersonation and metadata endpoints | Bearer-token authentication with user, service account, impersonated and federated credential files, including the one that gcloud writes. Sends the quota project. No federation from AWS, an executable or a certificate. The order is in the [configuration guide](configuration.md#authentication) |
+| Content generation | `generate_content`, `GenerateContentRequest` | `:generateContent` | Supports thinking levels, response formats, multimodal output, labels, Model Armor and options on media parts. `with_extra` sends other fields. Replies report block reasons, usage by modality, citations and log probabilities. Replay original model `Content` to preserve thought signatures. Gemini 4 long decodes use `generate_content_segment` with the returned continuation token |
 | Content streaming | `stream_generate_content`, `ChatStream`, `SseParser` | `:streamGenerateContent?alt=sse` | Use `stream_generate_content_segment` for Gemini 4 continuation over SSE |
 | Function calling | `FunctionBuilder`, `generate_with_functions`, `execute_function_calling_flow` | `:generateContent` | Explicit caller callback with one follow-up that preserves thought signatures and call IDs |
-| Structured output | `GenerationConfig`, response-schema types, `GenerateContentResponse::json_as` | `:generateContent` | Request schema support and typed response decoding |
-| Grounding and code execution | Types in `types::grounding` and `types::code_execution` | `:generateContent` | Code execution representation; Search helper uses deprecated retrieval and grounding response nesting does not match current candidate schemas |
-| Embeddings | `EmbeddingRequest`, `EmbedContentRequest`, `VertexClient::embed`, `VertexClient::embed_content` | `:predict` or `:embedContent` | Embedding 2 accepts text and media together. `embed` sends one Embedding 2 request per text instance |
-| Token counting | `CountTokensRequest`, `count_tokens`, `count_text_tokens` | `:countTokens` | Gemini contents-only count and local approximate helpers; no tools/system-instruction projection, computeTokens, or Claude count operation |
-| Chat helpers | `ChatMessage`, `ChatConversation`, `chat_impl`, `chat_with_context`, `stream_chat` | Generation endpoints | Text conversation helpers; system role is put into contents instead of systemInstruction and structured replay is not retained |
-| Context caching | `CachedContent`, `CacheApi`, `VertexClient::cache` | `cachedContents` resources | All five methods exist; create has no model field, resource decoding requires input-only contents, and pagination tokens are not encoded |
-| Model information | `ModelsApi`, `ModelDescriptor`, `ModelInfo` | Publisher model and project location resources | Service listing/lookup and static convenience tables; publisher DTO omits real capability metadata; full paths discard project/location |
-| Claude on Vertex | `claude::MessageRequest`, `claude_message`, `claude_stream` | `:rawPredict` and `:streamRawPredict` | Hosted messages and SSE, including adaptive thinking effort and multi-region endpoint routing |
+| Structured output | `GenerationConfig`, `ResponseFormat`, `GenerateContentResponse::json_as` | `:generateContent` | Request schema support and typed response decoding |
+| Built-in tools | `Tool`, `GoogleSearchTool`, `RetrievalTool`, `ComputerUseTool`, `ToolConfig` | `:generateContent` | Google Search, URL context, Google Maps, code execution, computer use, Vertex AI Search, RAG Engine, Web Grounding for Enterprise, Parallel and Exa. `Tool::Other` sends any other tool as JSON |
+| Grounding metadata | `Candidate::grounding_metadata`, `GenerateContentResponse::grounding_metadata` | `:generateContent` | Web, retrieval, Maps and image sources with their segments and scores, read from each candidate. The response also carries the first one |
+| Embeddings | `EmbeddingRequest`, `EmbedContentRequest`, `VertexClient::embed`, `VertexClient::embed_content` | `:predict` or `:embedContent` | Sends the task type. Embedding 2 accepts text and media together. `embed` sends one Embedding 2 request per text instance |
+| Token counting | `count_request_tokens`, `CountTokensRequest`, `count_tokens`, `count_text_tokens`, `compute_tokens` | `:countTokens`, `:computeTokens` | `count_request_tokens` includes the system instruction, tools and generation configuration, but not cached content. `compute_tokens` returns the tokens of a text. No Claude count operation <!-- TODO claude extras --> |
+| Chat helpers | `ChatMessage`, `ChatConversation`, `chat_impl`, `chat_with_context`, `stream_chat` | Generation endpoints | Text conversation helpers. System messages go into the system instruction. The history keeps only text, not thought signatures or other parts; keep your own `Content` list for those |
+| Context caching | `CachedContent`, `CacheApi`, `VertexClient::cache` | `cachedContents` resources | Create, get, list, update and delete. A cache needs a model and is created in the location that serves it. Methods take full names or IDs, and `list_caches_in` lists another location |
+| Model information | `ModelsApi`, `ModelDescriptor`, `ModelInfo` | Publisher model and project location resources | Service listing and lookup with version, launch stage, state and actions, plus built-in tables. A full model path loses its project and location |
+| Claude on Vertex | `claude::MessageRequest`, `claude_message`, `claude_stream` | `:rawPredict` and `:streamRawPredict` | Hosted messages and SSE, including adaptive thinking effort, multi-region endpoints, citations and detailed usage. Unknown blocks and events are kept as JSON <!-- TODO claude extras --> |
 | Gemini Live | `connect_live`, `LiveSession` | `BidiGenerateContent` WebSocket | Send and receive Vertex Live JSON messages |
-| Interactions | `create_interaction`, `get_interaction` | `interactions` | Synchronous and background JSON calls for Gemini Omni and Lyria 3 |
+| Interactions | `create_interaction`, `create_interaction_stream`, `stream_interaction`, `get_interaction`, `cancel_interaction`, `delete_interaction` | `interactions` | JSON calls, for example for Gemini Omni and Lyria 3. A broken stream can continue after the last event received |
 | Managed Gemma | `chat_completions`, `stream_chat_completions` | `endpoints/openapi/chat/completions` | Global endpoint with OpenAI-compatible JSON and SSE |
 | Publisher predictions | `predict`, `predict_long_running`, `fetch_predict_operation` | `:predict`, `:predictLongRunning`, `:fetchPredictOperation` | Model-specific JSON for Veo, Lyria 2, and Virtual Try-On |
 | Media request helpers | `media`, inline/file data types | Generation endpoints | MIME classification and typed multimodal request parts |
 | Command-line applications | `vertex`, `vertex-chat`, `vertex-test` | Multiple | Available with the `cli` Cargo feature |
+
+<!-- TODO batch/tuning -->
+<!-- TODO publisher config -->
 
 The implementation lives primarily in [`src/client.rs`](../src/client.rs),
 [`src/api/`](../src/api/), [`src/cache.rs`](../src/cache.rs), and
@@ -66,13 +70,18 @@ treated as preserving the supplied resource identity or location constraint.
 `list_locations` make service-backed requests. By contrast,
 `ModelsApi::get_gemini_models` returns a built-in snapshot from the crate and
 must not be treated as current service discovery.
-The Vertex publisher schema does not provide the Developer API's
-`supportedGenerationMethods` field. An empty SDK capability list is therefore
-unknown, not proof that a publisher model lacks generation support.
 
-When upgrading, initialize the new optional fields if you construct
-`GenerationConfig`, `FunctionCall`, or `FunctionResponse` with struct literals.
-Use `Part` accessors when reading text, media, and tool calls so signed and
+Vertex does not report generation methods, display names or token limits, so
+these are empty in listed models. `Model::supports_method` and
+`get_models_with_features` use the snapshot instead. `false` there can also mean
+that the snapshot does not know the model. `gemini-decision-2` is in the
+snapshot, but the SDK has no call for its `decisions` method.
+
+When you build requests or replies with struct literals, end them with
+`..Default::default()`, or `..GenerationConfig::model_defaults()` for
+`GenerationConfig`. New fields then do not break your code. `FunctionCall`,
+`FunctionResponse` and `FunctionDeclaration` have no `Default`; set all of their
+fields. Use `Part` accessors when reading text, media, and tool calls so signed and
 annotated parts are handled alongside plain parts.
 
 ## Scope boundaries
@@ -82,10 +91,10 @@ operations in this crate:
 
 | Area | Current status |
 | --- | --- |
-| Batch prediction and batch generation jobs | Not implemented |
-| Model tuning, training, and pipelines | Not implemented |
+| Batch prediction and batch generation jobs | Not implemented <!-- TODO batch/tuning --> |
+| Model tuning, training, and pipelines | Not implemented <!-- TODO batch/tuning --> |
 | Endpoint deployment and custom model serving | Not implemented |
-| Vector Search, RAG Engine, and evaluation services | Not implemented |
+| Vector Search, RAG Engine, and evaluation services | No calls to manage them. `Tool::retrieval` can search an existing RAG corpus or Vertex AI Search data store |
 | API-key authentication | Not implemented; the client sends OAuth bearer tokens |
 | Synchronous SDK facade | Not implemented; public network operations are async even when the `blocking` feature is enabled |
 
