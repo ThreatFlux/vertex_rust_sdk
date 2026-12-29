@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::fs;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use super::{
     current_token, needs_refresh, AuthProvider, CachedToken, ServiceAccountAuth, TokenResponse,
@@ -41,6 +41,8 @@ pub struct CredentialFileAuth {
     impersonation: Option<Impersonation>,
     quota_project: Option<String>,
     token: RwLock<Option<CachedToken>>,
+    /// Lets one caller refresh, because a refresh token may work only once.
+    refreshing: Mutex<()>,
 }
 
 enum Source {
@@ -168,6 +170,7 @@ impl CredentialFileAuth {
             impersonation,
             quota_project,
             token: RwLock::new(None),
+            refreshing: Mutex::new(()),
         })
     }
 
@@ -290,6 +293,10 @@ impl AuthProvider for CredentialFileAuth {
     }
 
     async fn refresh_if_needed(&self) -> Result<()> {
+        if !needs_refresh(&self.token).await {
+            return Ok(());
+        }
+        let _refreshing = self.refreshing.lock().await;
         if needs_refresh(&self.token).await {
             let token = self.fetch_token().await?;
             *self.token.write().await = Some(token);
@@ -339,6 +346,7 @@ async fn read_source(file: &Value) -> Result<(Source, Option<Impersonation>)> {
         // Accept any other file that holds a complete key, as before.
         Some(kind) if kind == "service_account" || file.get("private_key").is_some() => {
             let account = ServiceAccountAuth::from_json(&file.to_string()).await?;
+            require_https(&account.key.token_uri)?;
             Source::ServiceAccount(Box::new(account))
         }
         Some(kind) => bail!("Credential type {kind} is not supported"),

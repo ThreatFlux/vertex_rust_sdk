@@ -248,6 +248,13 @@ async fn unsupported_files_say_why() {
         (external(sts, json!({})), "no file or URL"),
         (external("http://sts.example.com/token", json!({"file": "/token"})), "HTTPS"),
         (json!({"type": "gdch_service_account"}), "gdch_service_account is not supported"),
+        (
+            json!({"type": "service_account", "project_id": "p", "private_key_id": "k",
+                   "private_key": "k", "client_email": "e", "client_id": "i", "auth_uri": "",
+                   "token_uri": "http://sts.example.com/token",
+                   "auth_provider_x509_cert_url": "", "client_x509_cert_url": ""}),
+            "HTTPS",
+        ),
         (json!({}), "no type"),
         (json!({"type": "impersonated_service_account"}), "no source_credentials"),
     ] {
@@ -256,4 +263,31 @@ async fn unsupported_files_say_why() {
     }
     let missing = CredentialFileAuth::from_file("/nonexistent/key.json").await.err().unwrap();
     assert!(format!("{missing:#}").contains("/nonexistent/key.json"));
+}
+
+#[tokio::test]
+async fn concurrent_calls_share_one_refresh() {
+    let mut server = Server::new_async().await;
+    let refresh = token_endpoint(&mut server, user_grant(), &token("user-token")).await;
+    let auth = load(&authorized_user(&server)).await.unwrap();
+    let tokens = futures_util::future::join_all((0..5).map(|_| auth.get_token())).await;
+    assert!(tokens.iter().all(|token| token.as_ref().is_ok_and(|token| token == "user-token")));
+    refresh.assert_async().await;
+}
+
+#[tokio::test]
+async fn a_failed_sign_in_gives_its_reason() {
+    let mut server = Server::new_async().await;
+    let refresh = server
+        .mock("POST", "/token")
+        .with_status(400)
+        .with_body(r#"{"error": "invalid_grant", "error_description": "Token has been revoked."}"#)
+        .create_async()
+        .await;
+    let auth = load(&authorized_user(&server)).await.unwrap();
+    let config = Config { project_id: "test-project".into(), ..Config::default() };
+    let client = VertexClient::with_config_and_auth_provider(config, Box::new(auth)).await.unwrap();
+    let error = client.cache().list_caches(None, None).await.unwrap_err();
+    assert!(error.to_string().contains("invalid_grant"), "{error}");
+    refresh.assert_async().await;
 }

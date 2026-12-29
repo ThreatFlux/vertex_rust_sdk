@@ -396,13 +396,13 @@ impl ApplicationDefaultCredentials {
 
         // Try the application default credentials that gcloud stored
         if let Some(file) = &self.file {
-            match file.fetch_token().await {
-                Ok(token) => {
-                    self.file_in_use.store(true, Ordering::Relaxed);
-                    return Ok(token);
-                }
-                Err(error) => tracing::warn!("Application default credentials failed: {error:#}"),
-            }
+            // Falling through could switch to the account of someone else.
+            let token = file.fetch_token().await.context(
+                "Application default credentials failed. \
+                 Run gcloud auth application-default login to renew them",
+            )?;
+            self.file_in_use.store(true, Ordering::Relaxed);
+            return Ok(token);
         }
 
         // Try gcloud auth token
