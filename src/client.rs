@@ -296,6 +296,12 @@ impl VertexClient {
         crate::batch::BatchJobsApi::new(self)
     }
 
+    /// Get the tuning jobs API
+    #[must_use]
+    pub const fn tuning_jobs(&self) -> crate::tuning::TuningJobsApi<'_> {
+        crate::tuning::TuningJobsApi::new(self)
+    }
+
     /// Add the credentials to a request.
     pub(crate) async fn authorize(&self, request: RequestBuilder) -> Result<RequestBuilder> {
         let request = request.bearer_auth(self.get_auth_token().await?);

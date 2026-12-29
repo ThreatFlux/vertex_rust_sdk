@@ -9,6 +9,7 @@
 //! - Gemini content generation and server-sent event streaming
 //! - Function calling, structured output, grounding, and safety types
 //! - Embeddings, token counting, chat helpers, and context caching
+//! - Batch prediction jobs, tuning jobs, and calls to tuned models
 //! - Claude messages and streaming through Vertex publisher endpoints
 //! - Pluggable bearer-token authentication via [`AuthProvider`]
 //!
@@ -57,6 +58,7 @@ pub mod model_info;
 pub mod models;
 pub mod streaming;
 pub mod streaming_support;
+pub mod tuning;
 pub mod types;
 
 /// Maintained UTC timestamp used by public cache and message models.
@@ -100,6 +102,13 @@ pub use model_descriptor::ModelDescriptor;
 pub use model_info::{get_model_info, ModelInfo};
 pub use models::*;
 pub use streaming::{ChatStream, ChatStreamChunk, SseParser};
+pub use tuning::{
+    AdapterSize, DatasetDistribution, DistributionBucket, ListTuningJobsResponse, PreTunedModel,
+    PreferenceOptimizationDataStats, PreferenceOptimizationHyperParameters,
+    PreferenceOptimizationSpec, SupervisedHyperParameters, SupervisedTuningDataStats,
+    SupervisedTuningSpec, TunedModel, TunedModelCheckpoint, TuningDataStats, TuningJob,
+    TuningJobsApi,
+};
 pub use types::*;
 
 pub use crate as threatflux_vertex_rust_sdk;
