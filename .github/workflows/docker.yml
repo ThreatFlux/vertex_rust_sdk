@@ -11,6 +11,8 @@ on:
       - ".github/workflows/docker.yml"
       - "scripts/container_publish_policy.py"
       - "scripts/test_container_publish_policy.py"
+      - "scripts/scan_image_platforms.py"
+      - "scripts/test_scan_image_platforms.py"
       - "Dockerfile"
       - ".dockerignore"
       - "Cargo.toml"
@@ -322,34 +324,38 @@ jobs:
           python3 scripts/check_static_image.py "${IMAGE}"
           python3 scripts/smoke_container_https.py "${IMAGE}"
 
-      - name: Run Trivy scanner
-        id: trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
         with:
           version: v0.76.2
-          image-ref: ${{ github.event_name == 'pull_request' && format('{0}:scan', needs.build.outputs.image_name) || format('{0}/{1}@{2}', env.REGISTRY, needs.build.outputs.image_name, needs.build.outputs.digest) }}
-          format: sarif
-          output: trivy-results.sarif
-          # Keep lower-severity findings visible for the per-alert review too.
-          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
-          vuln-type: os,library
-          exit-code: "1"
-        # The results are uploaded first; a later step fails the job.
-        continue-on-error: true
+          cache: true
+
+      # The signature and the promoted tags cover the whole multi-platform index,
+      # so every platform must pass. Reports are written before the result, and
+      # the uploads below run even when this step fails.
+      - name: Scan every platform
+        env:
+          IMAGE: ${{ github.event_name == 'pull_request' && format('{0}:scan', needs.build.outputs.image_name) || format('{0}/{1}@{2}', env.REGISTRY, needs.build.outputs.image_name, needs.build.outputs.digest) }}
+          PLATFORMS: ${{ github.event_name == 'pull_request' && 'linux/amd64' || needs.build.outputs.platforms }}
+          SOURCE: ${{ github.event_name == 'pull_request' && 'docker' || 'remote' }}
+        run: >-
+          python3 scripts/scan_image_platforms.py --source "${SOURCE}"
+          --platforms "${PLATFORMS}" "${IMAGE}"
 
       - name: Upload Trivy results
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          sarif_file: trivy-results.sarif
-        if: always() && hashFiles('trivy-results.sarif') != ''
+          sarif_file: trivy-amd64.sarif
+        if: always() && hashFiles('trivy-amd64.sarif') != ''
 
-      - name: Require clean vulnerability scan
-        if: steps.trivy.outcome != 'success'
-        run: |
-          echo "::error::The image scan failed or found a vulnerability. See the Trivy scanner step."
-          exit 1
+      - name: Upload Trivy results (arm64)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-arm64.sarif
+          category: .github/workflows/docker.yml:scan-arm64
+        if: always() && hashFiles('trivy-arm64.sarif') != ''
 
-      # The steps above test and scan the runner's own platform. Check that the
+      # The smoke tests above ran the runner's own platform. Check that the
       # pushed index holds every requested platform, then run each other
       # platform's CLI under QEMU, so a missing or broken image fails the run
       # before it is signed.
