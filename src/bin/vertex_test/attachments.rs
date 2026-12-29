@@ -225,12 +225,10 @@ mod tests {
                         Part::Text { text: ", world".to_string() },
                     ],
                 },
-                finish_reason: None,
-                safety_ratings: Vec::new(),
                 index: Some(0),
+                ..Default::default()
             }],
-            usage_metadata: None,
-            grounding_metadata: None,
+            ..Default::default()
         };
 
         let aggregated = aggregate_stream_text(&response);

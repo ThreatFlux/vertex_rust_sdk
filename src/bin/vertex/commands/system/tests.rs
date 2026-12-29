@@ -105,14 +105,8 @@ async fn suite_runs_comparison_when_not_fast() {
 #[tokio::test]
 async fn suite_reports_errors_and_missing_text() {
     let mut reporter = RecordingReporter::default();
-    let generator = StubGenerator::new(vec![
-        Err(anyhow!("boom")),
-        Ok(GenerateContentResponse {
-            candidates: Vec::new(),
-            usage_metadata: None,
-            grounding_metadata: None,
-        }),
-    ]);
+    let generator =
+        StubGenerator::new(vec![Err(anyhow!("boom")), Ok(GenerateContentResponse::default())]);
     let sleeper = RecordingSleeper::default();
     let config = SystemTestConfig { fast_mode: true, case_limit: 2 };
 
@@ -128,20 +122,14 @@ async fn suite_reports_errors_and_missing_text() {
 
 fn response_with_text(text: &str, include_usage: bool) -> GenerateContentResponse {
     GenerateContentResponse {
-        candidates: vec![Candidate {
-            content: Content::model_text(text),
-            finish_reason: None,
-            safety_ratings: Vec::new(),
-            index: None,
-        }],
+        candidates: vec![Candidate { content: Content::model_text(text), ..Default::default() }],
         usage_metadata: include_usage.then_some(UsageMetadata {
             prompt_token_count: 1,
             candidates_token_count: Some(1),
             total_token_count: 2,
-            traffic_type: None,
-            modality_token_count: None,
+            ..Default::default()
         }),
-        grounding_metadata: None,
+        ..Default::default()
     }
 }
 

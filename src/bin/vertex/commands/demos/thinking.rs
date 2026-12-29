@@ -230,18 +230,15 @@ mod tests {
         GenerateContentResponse {
             candidates: vec![Candidate {
                 content: Content { role: "model".to_string(), parts },
-                finish_reason: None,
-                safety_ratings: vec![],
-                index: None,
+                ..Default::default()
             }],
             usage_metadata: Some(UsageMetadata {
                 prompt_token_count: 10,
                 candidates_token_count: Some(20),
                 total_token_count: 30,
-                traffic_type: None,
-                modality_token_count: None,
+                ..Default::default()
             }),
-            grounding_metadata: None,
+            ..Default::default()
         }
     }
 

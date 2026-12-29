@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::content::Content;
+use super::grounding::GroundingMetadata;
 
 /// Safety rating returned with model output.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,7 +54,7 @@ pub enum FinishReason {
 }
 
 /// Generation candidate.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Candidate {
     #[serde(default)]
     pub content: Content,
@@ -65,4 +66,8 @@ pub struct Candidate {
     pub safety_ratings: Vec<SafetyRating>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index: Option<i32>,
+    /// Sources that ground this candidate.
+    #[serde(rename = "groundingMetadata")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grounding_metadata: Option<GroundingMetadata>,
 }

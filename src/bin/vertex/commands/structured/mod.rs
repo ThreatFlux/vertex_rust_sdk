@@ -165,18 +165,15 @@ mod tests {
                     role: "model".to_string(),
                     parts: vec![Part::Text { text: "{\"ok\":true}".to_string() }],
                 },
-                finish_reason: None,
-                safety_ratings: vec![],
-                index: None,
+                ..Default::default()
             }],
             usage_metadata: Some(UsageMetadata {
                 prompt_token_count: 1,
                 candidates_token_count: Some(2),
                 total_token_count: 3,
-                traffic_type: None,
-                modality_token_count: None,
+                ..Default::default()
             }),
-            grounding_metadata: None,
+            ..Default::default()
         }
     }
 

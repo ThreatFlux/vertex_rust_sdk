@@ -17,7 +17,9 @@ pub use content::{
 };
 pub use function_calling::{FunctionCall, FunctionDeclaration, FunctionResponse};
 pub use grounding::{
-    GroundingChunk, GroundingConfig, GroundingMetadata, GroundingSupport, SearchEntryPoint,
+    GoogleSearchTool, GoogleSearchTypes, GroundingChunk, GroundingConfig, GroundingMetadata,
+    GroundingSegment, GroundingSupport, ImageSource, MapsSource, RetrievedContext,
+    SearchEntryPoint, WebSource,
 };
 pub use metadata::RequestMetadata;
 pub use safety::{Candidate, FinishReason, SafetyRating, SafetySetting};

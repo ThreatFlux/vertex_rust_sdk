@@ -70,18 +70,16 @@ async fn test_chat_stream_with_usage_metadata() {
                     role: "model".to_string(),
                     parts: vec![Part::Text { text: "Hello ".to_string() }],
                 },
-                finish_reason: None,
-                safety_ratings: vec![],
                 index: Some(0),
+                ..Default::default()
             }],
             usage_metadata: Some(UsageMetadata {
                 prompt_token_count: 0,
-                candidates_token_count: None,
                 total_token_count: 0,
                 traffic_type: Some("ON_DEMAND".to_string()),
-                modality_token_count: None,
+                ..Default::default()
             }),
-            grounding_metadata: None,
+            ..Default::default()
         }),
         Ok(StreamingResponse {
             candidates: vec![Candidate {
@@ -90,17 +88,17 @@ async fn test_chat_stream_with_usage_metadata() {
                     parts: vec![Part::Text { text: "world!".to_string() }],
                 },
                 finish_reason: Some(FinishReason::Stop),
-                safety_ratings: vec![],
                 index: Some(0),
+                ..Default::default()
             }],
             usage_metadata: Some(UsageMetadata {
                 prompt_token_count: 5,
                 candidates_token_count: Some(3),
                 total_token_count: 8,
                 traffic_type: Some("ON_DEMAND".to_string()),
-                modality_token_count: None,
+                ..Default::default()
             }),
-            grounding_metadata: None,
+            ..Default::default()
         }),
     ];
 
@@ -140,12 +138,10 @@ fn test_streaming_response_helper_methods() {
                 role: "model".to_string(),
                 parts: vec![Part::Text { text: "Test response".to_string() }],
             },
-            finish_reason: None,
-            safety_ratings: vec![],
             index: Some(0),
+            ..Default::default()
         }],
-        usage_metadata: None,
-        grounding_metadata: None,
+        ..Default::default()
     };
 
     assert_eq!(response.text(), Some("Test response".to_string()));
@@ -160,17 +156,16 @@ fn test_streaming_response_helper_methods() {
                 parts: vec![Part::Text { text: "Final".to_string() }],
             },
             finish_reason: Some(FinishReason::Stop),
-            safety_ratings: vec![],
             index: Some(0),
+            ..Default::default()
         }],
         usage_metadata: Some(UsageMetadata {
             prompt_token_count: 5,
             candidates_token_count: Some(3),
             total_token_count: 8,
-            traffic_type: None,
-            modality_token_count: None,
+            ..Default::default()
         }),
-        grounding_metadata: None,
+        ..Default::default()
     };
 
     assert!(final_response.is_final());
@@ -216,11 +211,7 @@ async fn test_chat_stream_error_handling() {
 
     // Create stream with an error
     let chunks: Vec<Result<StreamingResponse, VertexError>> = vec![
-        Ok(StreamingResponse {
-            candidates: vec![],
-            usage_metadata: None,
-            grounding_metadata: None,
-        }),
+        Ok(StreamingResponse::default()),
         Err(VertexError::streaming("Test error".to_string())),
     ];
 

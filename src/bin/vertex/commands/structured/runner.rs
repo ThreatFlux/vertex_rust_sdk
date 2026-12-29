@@ -90,12 +90,9 @@ mod tests {
                     role: "model".to_string(),
                     parts: vec![Part::Text { text: "hi".to_string() }],
                 },
-                finish_reason: None,
-                safety_ratings: vec![],
-                index: None,
+                ..Default::default()
             }],
-            usage_metadata: None,
-            grounding_metadata: None,
+            ..Default::default()
         }
     }
 

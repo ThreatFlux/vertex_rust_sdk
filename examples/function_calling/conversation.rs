@@ -47,12 +47,9 @@ mod tests {
         let response = GenerateContentResponse {
             candidates: vec![threatflux_vertex_rust_sdk::Candidate {
                 content: Content { role: "model".to_string(), parts: vec![Part::text("text")] },
-                finish_reason: None,
-                safety_ratings: vec![],
-                index: None,
+                ..Default::default()
             }],
-            usage_metadata: None,
-            grounding_metadata: None,
+            ..Default::default()
         };
 
         append_model_response(&mut history, &response);

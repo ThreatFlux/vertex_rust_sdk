@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::code_execution::CodeExecutionTool;
 use super::function_calling::FunctionDeclaration;
-use super::grounding::GroundingConfig;
+use super::grounding::{GoogleSearchTool, GroundingConfig};
 
 /// Function calling mode.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,6 +36,7 @@ pub struct ToolConfig {
 /// Tool specification.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum Tool {
     /// Function calling tool.
     FunctionCalling {
@@ -47,7 +48,12 @@ pub enum Tool {
         #[serde(rename = "codeExecution")]
         code_execution: CodeExecutionTool,
     },
-    /// Google Search retrieval tool.
+    /// Google Search tool.
+    GoogleSearch {
+        #[serde(rename = "googleSearch")]
+        google_search: GoogleSearchTool,
+    },
+    /// Retired Google Search retrieval tool, which current models refuse.
     GoogleSearchRetrieval {
         #[serde(rename = "googleSearchRetrieval")]
         google_search_retrieval: GroundingConfig,
@@ -137,15 +143,28 @@ impl Tool {
         Self::CodeExecution { code_execution: CodeExecutionTool::new() }
     }
 
-    /// Create a Google Search retrieval tool.
+    /// Create a Google Search tool.
     #[must_use]
     pub fn google_search() -> Self {
-        Self::GoogleSearchRetrieval { google_search_retrieval: GroundingConfig::default() }
+        Self::google_search_with(GoogleSearchTool::new())
     }
 
-    /// Create a Google Search retrieval tool with custom config.
+    /// Create a Google Search tool with options.
     #[must_use]
-    pub const fn google_search_with_config(config: GroundingConfig) -> Self {
-        Self::GoogleSearchRetrieval { google_search_retrieval: config }
+    pub const fn google_search_with(google_search: GoogleSearchTool) -> Self {
+        Self::GoogleSearch { google_search }
+    }
+
+    /// Create a Google Search tool.
+    ///
+    /// The service has no attribution option, so the configuration has no
+    /// effect.
+    #[must_use]
+    #[deprecated(
+        since = "2.0.0",
+        note = "use `Tool::google_search_with`; the service has no attribution option"
+    )]
+    pub fn google_search_with_config(_config: GroundingConfig) -> Self {
+        Self::google_search()
     }
 }

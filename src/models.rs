@@ -98,6 +98,13 @@ impl GenerateContentRequest {
         self
     }
 
+    /// Add one tool to those already set
+    #[must_use]
+    pub fn with_tool(mut self, tool: Tool) -> Self {
+        self.tools.get_or_insert_default().push(tool);
+        self
+    }
+
     /// Add system instruction
     #[must_use]
     pub fn with_system_instruction(mut self, instruction: Content) -> Self {
@@ -128,29 +135,33 @@ impl GenerateContentRequest {
 
     /// Enable Google Search grounding with default configuration
     #[must_use]
-    pub fn with_google_search(mut self) -> Self {
-        let mut tools = self.tools.unwrap_or_default();
-        tools.push(Tool::google_search());
-        self.tools = Some(tools);
-        self
+    pub fn with_google_search(self) -> Self {
+        self.with_tool(Tool::google_search())
     }
 
-    /// Enable Google Search grounding with custom configuration
+    /// Enable Google Search grounding
+    ///
+    /// The service has no attribution option, so the configuration has no
+    /// effect.
     #[must_use]
-    pub fn with_grounding(mut self, config: GroundingConfig) -> Self {
-        let mut tools = self.tools.unwrap_or_default();
-        tools.push(Tool::google_search_with_config(config));
-        self.tools = Some(tools);
-        self
+    #[deprecated(
+        since = "2.0.0",
+        note = "use `with_google_search`, or `with_tool` and `Tool::google_search_with`"
+    )]
+    pub fn with_grounding(self, _config: GroundingConfig) -> Self {
+        self.with_google_search()
     }
 
-    /// Enable Google Search grounding without attribution
+    /// Enable Google Search grounding
+    ///
+    /// The service has no option to turn attribution off.
     #[must_use]
-    pub fn with_google_search_no_attribution(mut self) -> Self {
-        let mut tools = self.tools.unwrap_or_default();
-        tools.push(Tool::google_search_with_config(GroundingConfig::without_attribution()));
-        self.tools = Some(tools);
-        self
+    #[deprecated(
+        since = "2.0.0",
+        note = "use `with_google_search`; the service has no attribution option"
+    )]
+    pub fn with_google_search_no_attribution(self) -> Self {
+        self.with_google_search()
     }
 
     /// Set tool configuration
@@ -226,7 +237,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for GenerateContentSegment<T> {
 }
 
 /// Response from generate content
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(try_from = "GenerationResponseWire")]
 pub struct GenerateContentResponse {
     /// Generated candidates
@@ -235,7 +246,10 @@ pub struct GenerateContentResponse {
     #[serde(rename = "usageMetadata")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage_metadata: Option<UsageMetadata>,
-    /// Grounding metadata from Google Search
+    /// Grounding metadata of the first candidate that has it
+    ///
+    /// The service returns it on the candidate, and reading a response copies
+    /// it here.
     #[serde(rename = "groundingMetadata")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grounding_metadata: Option<GroundingMetadata>,
@@ -261,11 +275,11 @@ impl TryFrom<GenerationResponseWire> for GenerateContentResponse {
         {
             return Err("missing content generation response fields");
         }
-        Ok(Self {
-            candidates: wire.candidates.unwrap_or_default(),
-            usage_metadata: wire.usage_metadata,
-            grounding_metadata: wire.grounding_metadata,
-        })
+        let candidates = wire.candidates.unwrap_or_default();
+        let grounding_metadata = wire.grounding_metadata.or_else(|| {
+            candidates.iter().find_map(|candidate| candidate.grounding_metadata.clone())
+        });
+        Ok(Self { candidates, usage_metadata: wire.usage_metadata, grounding_metadata })
     }
 }
 
@@ -525,7 +539,7 @@ pub struct CountTokensResponse {
 }
 
 /// Streaming response chunk
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(try_from = "GenerationResponseWire")]
 pub struct StreamingResponse {
     /// Generated candidates
@@ -534,7 +548,10 @@ pub struct StreamingResponse {
     #[serde(rename = "usageMetadata")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage_metadata: Option<UsageMetadata>,
-    /// Grounding metadata from Google Search
+    /// Grounding metadata of the first candidate that has it
+    ///
+    /// The service returns it on the candidate, and reading a response copies
+    /// it here.
     #[serde(rename = "groundingMetadata")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grounding_metadata: Option<GroundingMetadata>,
@@ -750,26 +767,21 @@ mod tests {
         let tools = request.tools.unwrap();
         assert_eq!(tools.len(), 1);
 
-        if let Tool::GoogleSearchRetrieval { google_search_retrieval } = &tools[0] {
-            assert!(google_search_retrieval.disable_attribution.is_none());
-        } else {
-            panic!("Expected Google Search retrieval tool");
-        }
+        assert!(matches!(tools[0], Tool::GoogleSearch { .. }));
     }
 
     #[test]
-    fn test_generate_content_request_with_custom_grounding() {
-        let config = GroundingConfig::without_attribution();
-        let request = GenerateContentRequest::new("Current events").with_grounding(config);
-
-        assert!(request.tools.is_some());
-        let tools = request.tools.unwrap();
-        assert_eq!(tools.len(), 1);
-
-        if let Tool::GoogleSearchRetrieval { google_search_retrieval } = &tools[0] {
-            assert_eq!(google_search_retrieval.disable_attribution, Some(true));
-        } else {
-            panic!("Expected Google Search retrieval tool");
+    #[allow(deprecated)]
+    fn retired_grounding_options_send_the_current_search_tool() {
+        for request in [
+            GenerateContentRequest::new("Current events")
+                .with_grounding(GroundingConfig::without_attribution()),
+            GenerateContentRequest::new("Current events").with_google_search_no_attribution(),
+        ] {
+            assert_eq!(
+                serde_json::to_value(request.tools).unwrap(),
+                serde_json::json!([{"googleSearch": {}}])
+            );
         }
     }
 }

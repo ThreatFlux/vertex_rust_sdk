@@ -223,12 +223,9 @@ mod tests {
             Ok(GenerateContentResponse {
                 candidates: vec![Candidate {
                     content: Content::model_text(text),
-                    finish_reason: None,
-                    safety_ratings: vec![],
-                    index: None,
+                    ..Default::default()
                 }],
-                usage_metadata: None,
-                grounding_metadata: None,
+                ..Default::default()
             })
         }
     }

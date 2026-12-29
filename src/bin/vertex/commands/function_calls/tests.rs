@@ -85,9 +85,8 @@ fn conversation_builds_requests() {
     let mut conversation = Conversation::new("hello");
     let candidate = Candidate {
         content: Content::model_text("model reply"),
-        finish_reason: None,
-        safety_ratings: vec![],
         index: Some(0),
+        ..Default::default()
     };
     conversation.add_candidate(&candidate);
 
@@ -115,8 +114,7 @@ fn output_helpers_format_expected_lines() {
             prompt_token_count: 1,
             candidates_token_count: Some(2),
             total_token_count: 3,
-            traffic_type: None,
-            modality_token_count: None,
+            ..Default::default()
         }),
     );
 
@@ -142,35 +140,31 @@ async fn run_demo_processes_function_calls() {
                     },
                 }],
             },
-            finish_reason: None,
-            safety_ratings: vec![],
             index: Some(0),
+            ..Default::default()
         }],
         usage_metadata: Some(UsageMetadata {
             prompt_token_count: 10,
             candidates_token_count: Some(5),
             total_token_count: 15,
-            traffic_type: None,
-            modality_token_count: None,
+            ..Default::default()
         }),
-        grounding_metadata: None,
+        ..Default::default()
     };
 
     let final_response = GenerateContentResponse {
         candidates: vec![Candidate {
             content: Content::model_text("The product is 12"),
-            finish_reason: None,
-            safety_ratings: vec![],
             index: Some(0),
+            ..Default::default()
         }],
         usage_metadata: Some(UsageMetadata {
             prompt_token_count: 12,
             candidates_token_count: Some(6),
             total_token_count: 18,
-            traffic_type: None,
-            modality_token_count: None,
+            ..Default::default()
         }),
-        grounding_metadata: None,
+        ..Default::default()
     };
 
     let generator = StubGenerator::new(vec![initial_response, final_response]);
@@ -196,18 +190,16 @@ async fn run_demo_handles_responses_without_functions() {
     let response_without_calls = GenerateContentResponse {
         candidates: vec![Candidate {
             content: Content::model_text("No functions needed"),
-            finish_reason: None,
-            safety_ratings: vec![],
             index: Some(0),
+            ..Default::default()
         }],
         usage_metadata: Some(UsageMetadata {
             prompt_token_count: 2,
             candidates_token_count: Some(2),
             total_token_count: 4,
-            traffic_type: None,
-            modality_token_count: None,
+            ..Default::default()
         }),
-        grounding_metadata: None,
+        ..Default::default()
     };
 
     let generator = StubGenerator::new(vec![response_without_calls]);

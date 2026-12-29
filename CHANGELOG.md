@@ -25,6 +25,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `vertex cache create` takes `--model` and `vertex cache list` takes
   `--location`.
 
+### Grounding
+
+- `Tool::google_search` and `with_google_search` send the current
+  `googleSearch` tool instead of the deprecated `googleSearchRetrieval`.
+  `Tool::google_search_with` sets excluded domains, phishing protection and
+  search types.
+- Read grounding metadata from the candidate, where Vertex puts it, and the
+  nested sources, segments and scores inside it. The existing accessors and the
+  flat `uri`, `title`, `content` and `text` fields are filled from them.
+- Deprecate `with_grounding`, `with_google_search_no_attribution` and
+  `Tool::google_search_with_config`. Vertex has no attribution option, so they
+  now do the same as `with_google_search`.
+- **Breaking:** `Tool` is non-exhaustive, and `Candidate`, `GroundingMetadata`,
+  `GroundingChunk` and `GroundingSupport` have new fields and implement
+  `Default`.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's

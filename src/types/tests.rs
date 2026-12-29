@@ -104,7 +104,7 @@ fn test_usage_metadata_full() {
         candidates_token_count: Some(50),
         total_token_count: 150,
         traffic_type: Some("ON_DEMAND".to_string()),
-        modality_token_count: None,
+        ..Default::default()
     };
 
     assert_eq!(usage.prompt_token_count, 100);
@@ -115,13 +115,7 @@ fn test_usage_metadata_full() {
 
 #[test]
 fn test_usage_metadata_minimal() {
-    let usage = UsageMetadata {
-        prompt_token_count: 0,
-        candidates_token_count: None,
-        total_token_count: 0,
-        traffic_type: None,
-        modality_token_count: None,
-    };
+    let usage = UsageMetadata { prompt_token_count: 0, total_token_count: 0, ..Default::default() };
 
     assert_eq!(usage.prompt_token_count, 0);
     assert_eq!(usage.candidates_token_count, None);
@@ -181,7 +175,7 @@ fn test_usage_metadata_serialization() {
         candidates_token_count: Some(50),
         total_token_count: 150,
         traffic_type: Some("ON_DEMAND".to_string()),
-        modality_token_count: None,
+        ..Default::default()
     };
 
     let json = serde_json::to_string(&usage).unwrap();
@@ -253,13 +247,8 @@ fn finish_reason_handles_new_and_unknown_variants() {
 
 #[test]
 fn test_usage_metadata_serialization_omits_none() {
-    let usage = UsageMetadata {
-        prompt_token_count: 100,
-        candidates_token_count: None,
-        total_token_count: 100,
-        traffic_type: None,
-        modality_token_count: None,
-    };
+    let usage =
+        UsageMetadata { prompt_token_count: 100, total_token_count: 100, ..Default::default() };
 
     let json = serde_json::to_string(&usage).unwrap();
     assert!(json.contains("\"promptTokenCount\":100"));
@@ -343,17 +332,28 @@ fn test_grounding_config() {
 #[test]
 fn test_google_search_tool() {
     let tool = Tool::google_search();
-    if let Tool::GoogleSearchRetrieval { google_search_retrieval } = tool {
-        assert!(google_search_retrieval.disable_attribution.is_none());
-    } else {
-        panic!("Expected Google Search retrieval tool");
-    }
+    assert_eq!(serde_json::to_value(&tool).unwrap(), serde_json::json!({"googleSearch": {}}));
 
-    let custom_config = GroundingConfig::without_attribution();
-    let custom_tool = Tool::google_search_with_config(custom_config);
-    if let Tool::GoogleSearchRetrieval { google_search_retrieval } = custom_tool {
-        assert_eq!(google_search_retrieval.disable_attribution, Some(true));
-    } else {
-        panic!("Expected Google Search retrieval tool");
-    }
+    let options = GoogleSearchTool::new()
+        .exclude_domain("example.com")
+        .with_blocking_confidence("BLOCK_MEDIUM_AND_ABOVE")
+        .with_search_types(GoogleSearchTypes::web_and_images());
+    let expected = serde_json::json!({"googleSearch": {
+        "excludeDomains": ["example.com"],
+        "blockingConfidence": "BLOCK_MEDIUM_AND_ABOVE",
+        "searchTypes": {"webSearch": {}, "imageSearch": {}}
+    }});
+    assert_eq!(serde_json::to_value(Tool::google_search_with(options)).unwrap(), expected);
+    assert!(matches!(
+        serde_json::from_value::<Tool>(expected).unwrap(),
+        Tool::GoogleSearch { google_search } if google_search.exclude_domains == ["example.com"]
+    ));
+
+    let retired = Tool::GoogleSearchRetrieval {
+        google_search_retrieval: GroundingConfig::without_attribution(),
+    };
+    assert_eq!(
+        serde_json::to_value(retired).unwrap(),
+        serde_json::json!({"googleSearchRetrieval": {}})
+    );
 }

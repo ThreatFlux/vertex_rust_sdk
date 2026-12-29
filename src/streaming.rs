@@ -214,12 +214,10 @@ pub fn create_mock_stream(
                         role: "model".to_string(),
                         parts: vec![crate::types::Part::Text { text: c.to_string() }],
                     },
-                    finish_reason: None,
-                    safety_ratings: vec![],
                     index: Some(0),
+                    ..Default::default()
                 }],
-                usage_metadata: None,
-                grounding_metadata: None,
+                ..Default::default()
             })
         })
         .collect();
@@ -427,7 +425,7 @@ data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Hello"}]},"ind
             candidates_token_count: Some(5),
             total_token_count: 15,
             traffic_type: Some("ON_DEMAND".to_string()),
-            modality_token_count: None,
+            ..Default::default()
         };
 
         let chunk = ChatStreamChunk {
