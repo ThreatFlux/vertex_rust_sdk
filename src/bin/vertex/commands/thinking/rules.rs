@@ -110,6 +110,15 @@ const MODEL_RULES: &[ModelRule] = &[
 
 const LOW_TO_HIGH: &[ThinkingLevel] =
     &[ThinkingLevel::Low, ThinkingLevel::Medium, ThinkingLevel::High];
+const LOW_TO_XHIGH: &[ThinkingLevel] =
+    &[ThinkingLevel::Low, ThinkingLevel::Medium, ThinkingLevel::High, ThinkingLevel::XHigh];
+const MINIMAL_TO_XHIGH: &[ThinkingLevel] = &[
+    ThinkingLevel::Minimal,
+    ThinkingLevel::Low,
+    ThinkingLevel::Medium,
+    ThinkingLevel::High,
+    ThinkingLevel::XHigh,
+];
 const ALL_LEVELS: &[ThinkingLevel] =
     &[ThinkingLevel::Minimal, ThinkingLevel::Low, ThinkingLevel::Medium, ThinkingLevel::High];
 
@@ -119,10 +128,11 @@ fn level_rules(name: &str) -> Option<GeminiThinkingRules> {
     let info = get_model_info(name)?;
     let model = info.canonical_id.strip_prefix("publishers/google/models/")?;
     let (levels, default_level) = match model {
-        "gemini-4-hydrogen"
-        | "gemini-4-neon"
-        | "gemini-4-neon-cyber-permissive"
-        | "gemini-4-carbon-cyber-permissive"
+        "gemini-4-hydrogen" | "gemini-4-neon" | "gemini-4-neon-cyber-permissive" => {
+            (LOW_TO_XHIGH, High)
+        }
+        "gemini-helium" | "gemini-helium-cyber-permissive" => (MINIMAL_TO_XHIGH, High),
+        "gemini-4-carbon-cyber-permissive"
         | "gemini-4-argon-cyber-permissive"
         | "gemini-3.1-pro"
         | "gemini-3.1-pro-preview"
@@ -136,10 +146,7 @@ fn level_rules(name: &str) -> Option<GeminiThinkingRules> {
         "gemini-3.5-flash-lite" | "gemini-3.1-flash-lite" | "gemini-3.1-flash-lite-preview" => {
             (ALL_LEVELS, Minimal)
         }
-        "gemini-helium"
-        | "gemini-helium-cyber-permissive"
-        | "gemini-3-flash-preview"
-        | "gemini-robotics-er-2-preview" => (ALL_LEVELS, High),
+        "gemini-3-flash-preview" | "gemini-robotics-er-2-preview" => (ALL_LEVELS, High),
         "gemini-nano-banana-2.1" => (&[Minimal, Medium, High][..], Medium),
         "gemini-3.1-flash-image" | "gemini-3.1-flash-lite-image" => (&[Minimal, High][..], Minimal),
         "gemini-3-pro-image" => (&[High][..], High),
@@ -197,6 +204,19 @@ mod tests {
         assert_eq!(rules.label, "Gemini 2.5 Flash-Lite (Preview)");
         assert_eq!(rules.min_budget, Some(512));
         assert!(rules.allow_dynamic);
+    }
+
+    #[test]
+    fn newest_models_offer_the_deepest_thinking() {
+        for (model, lowest) in
+            [("gemini-4-neon", ThinkingLevel::Low), ("gemini-helium", ThinkingLevel::Minimal)]
+        {
+            let rules = gemini_thinking_rules(model).unwrap();
+            assert_eq!(rules.levels.first(), Some(&lowest));
+            assert_eq!(rules.levels.last(), Some(&ThinkingLevel::XHigh));
+        }
+        let rules = gemini_thinking_rules("gemini-3.8-flash").unwrap();
+        assert!(!rules.levels.contains(&ThinkingLevel::XHigh));
     }
 
     #[test]

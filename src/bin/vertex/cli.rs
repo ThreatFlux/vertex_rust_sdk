@@ -10,6 +10,8 @@ pub enum ThinkingLevelArg {
     Low,
     Medium,
     High,
+    #[value(name = "xhigh")]
+    XHigh,
 }
 
 impl From<ThinkingLevelArg> for ThinkingLevel {
@@ -19,6 +21,7 @@ impl From<ThinkingLevelArg> for ThinkingLevel {
             ThinkingLevelArg::Low => Self::Low,
             ThinkingLevelArg::Medium => Self::Medium,
             ThinkingLevelArg::High => Self::High,
+            ThinkingLevelArg::XHigh => Self::XHigh,
         }
     }
 }

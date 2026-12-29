@@ -175,24 +175,15 @@ fn test_streaming_response_helper_methods() {
 fn test_generate_content_request_for_streaming() {
     let request = GenerateContentRequest {
         contents: vec![Content::user_text("Hello, AI!")],
-        system_instruction: None,
         generation_config: Some(GenerationConfig {
             temperature: Some(0.9),
             max_output_tokens: Some(8192),
             top_p: Some(0.95),
             top_k: Some(40),
-            stop_sequences: None,
             candidate_count: Some(1),
-            response_mime_type: None,
-            response_schema: None,
-            thinking_config: None,
             ..GenerationConfig::model_defaults()
         }),
-        safety_settings: None,
-        tools: None,
-        tool_config: None,
-        cached_content: None,
-        metadata: None,
+        ..Default::default()
     };
 
     // Verify request can be serialized (required for HTTP request)

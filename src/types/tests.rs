@@ -492,3 +492,56 @@ fn tool_config_works_without_function_calling() {
         serde_json::json!({"functionCallingConfig": {"mode": "ANY"}})
     );
 }
+
+#[test]
+fn new_request_and_generation_fields_serialize_as_documented() {
+    let config = GenerationConfig {
+        seed: Some(7),
+        presence_penalty: Some(0.5),
+        frequency_penalty: Some(-0.5),
+        response_logprobs: Some(true),
+        logprobs: Some(3),
+        audio_timestamp: Some(true),
+        response_modalities: Some(vec![ResponseModality::Text, ResponseModality::Video]),
+        routing_config: Some(RoutingConfig {
+            auto_mode: Some(AutoRoutingMode { model_routing_preference: "BALANCED".into() }),
+            manual_mode: None,
+        }),
+        ..GenerationConfig::model_defaults()
+    }
+    .with_thinking_level(ThinkingLevel::XHigh)
+    .with_media_resolution(MediaResolution::High)
+    .with_response_format(ResponseFormat::json_schema(serde_json::json!({"type": "object"})))
+    .with_extra("enableAffectiveDialog", true.into());
+    let request = crate::GenerateContentRequest::new("Hi")
+        .with_generation_config(config)
+        .with_label("team", "search")
+        .with_output_uri_prefix("gs://bucket/out/")
+        .with_model_armor(crate::ModelArmorConfig {
+            prompt_template_name: Some("projects/p/locations/l/templates/t".into()),
+            response_template_name: None,
+        })
+        .with_extra("brandNew", 1.into());
+    let expected = serde_json::json!({
+        "contents": [{"role": "user", "parts": [{"text": "Hi"}]}],
+        "generationConfig": {
+            "seed": 7, "presencePenalty": 0.5, "frequencyPenalty": -0.5,
+            "responseLogprobs": true, "logprobs": 3, "audioTimestamp": true,
+            "responseModalities": ["TEXT", "VIDEO"],
+            "routingConfig": {"autoMode": {"modelRoutingPreference": "BALANCED"}},
+            "thinkingConfig": {"thinkingLevel": "XHIGH"},
+            "mediaResolution": "MEDIA_RESOLUTION_HIGH",
+            "responseFormat": [
+                {"text": {"mimeType": "APPLICATION_JSON", "schema": {"type": "object"}}}],
+            "enableAffectiveDialog": true
+        },
+        "labels": {"team": "search"},
+        "outputConfig": {"outputUriPrefix": "gs://bucket/out/"},
+        "modelArmorConfig": {"promptTemplateName": "projects/p/locations/l/templates/t"},
+        "brandNew": 1
+    });
+    assert_eq!(serde_json::to_value(&request).unwrap(), expected);
+    let read: crate::GenerateContentRequest = serde_json::from_value(expected.clone()).unwrap();
+    assert_eq!(read.generation_config.as_ref().unwrap().extra.len(), 1);
+    assert_eq!(serde_json::to_value(read).unwrap(), expected);
+}

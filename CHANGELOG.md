@@ -103,6 +103,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   other tool as JSON.
 - `ToolConfig` sets the user's location and language, and asks for the calls and
   outputs of tools that Google runs.
+- Add the `XHIGH` thinking level, also as `--thinking-level xhigh` in the CLI.
+- `GenerationConfig` has fields for the response format, media resolution, seed,
+  penalties, log probabilities, routing and audio timestamps, and the `VIDEO`
+  modality. `GenerateContentRequest` has fields for labels, Model Armor and media
+  output. `with_extra` on both sends any field that the SDK does not know.
+- **Breaking:** `ThinkingLevel` and `ResponseModality` are non-exhaustive.
+  `GenerationConfig` and `GenerateContentRequest` have new fields; end struct
+  literals with `..GenerationConfig::model_defaults()` or `..Default::default()`.
 - **Breaking:** `ToolConfig::function_calling_config` is optional. Wrap it in
   `Some`, or use `ToolConfig::with_config`.
 

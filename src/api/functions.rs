@@ -190,16 +190,7 @@ impl VertexClient {
         conversation.push(Content { role: "user".to_string(), parts });
 
         // Step 4: Send back with function responses to get final answer
-        let final_request = GenerateContentRequest {
-            contents: conversation,
-            generation_config: request.generation_config.clone(),
-            safety_settings: request.safety_settings.clone(),
-            tools: request.tools.clone(),
-            system_instruction: request.system_instruction.clone(),
-            cached_content: request.cached_content.clone(),
-            tool_config: request.tool_config.clone(),
-            metadata: request.metadata.clone(),
-        };
+        let final_request = GenerateContentRequest { contents: conversation, ..request.clone() };
 
         self.generate_content(model, &final_request).await
     }

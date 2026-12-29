@@ -25,9 +25,6 @@ fn bench_request_serialization(c: &mut Criterion) {
             max_output_tokens: Some(1024),
             stop_sequences: Some(vec!["END".to_string(), "STOP".to_string()]),
             candidate_count: Some(1),
-            response_mime_type: None,
-            response_schema: None,
-            thinking_config: None,
             ..GenerationConfig::model_defaults()
         });
 

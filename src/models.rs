@@ -6,6 +6,7 @@ use crate::types::{
     GroundingSupport, Part, RequestMetadata, SafetySetting, Tool, ToolConfig, UsageMetadata,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 // Re-export models API types for convenience
 pub use crate::api::models::{
@@ -14,7 +15,7 @@ pub use crate::api::models::{
 };
 
 /// Request to generate content
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GenerateContentRequest {
     /// Input content
     pub contents: Vec<Content>,
@@ -41,6 +42,22 @@ pub struct GenerateContentRequest {
     #[serde(rename = "toolConfig")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_config: Option<ToolConfig>,
+    /// Labels for billing reports
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+    /// Model Armor templates that screen the prompt and the response
+    ///
+    /// Vertex refuses this together with `safety_settings`.
+    #[serde(rename = "modelArmorConfig")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_armor_config: Option<ModelArmorConfig>,
+    /// Where to store generated media
+    #[serde(rename = "outputConfig")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_config: Option<MediaOutputConfig>,
+    /// Any other request fields, by their names in the API
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
     /// Optional metadata retained locally (not serialized to Vertex API).
     #[serde(skip_serializing, skip_deserializing)]
     pub metadata: Option<RequestMetadata>,
@@ -53,28 +70,14 @@ impl GenerateContentRequest {
         Self {
             contents: vec![Content::user_text(prompt)],
             generation_config: Some(GenerationConfig::default()),
-            safety_settings: None,
-            tools: None,
-            system_instruction: None,
-            cached_content: None,
-            tool_config: None,
-            metadata: None,
+            ..Self::default()
         }
     }
 
     /// Create a new request with multiple contents (for conversations)
     #[must_use]
     pub fn with_contents(contents: Vec<Content>) -> Self {
-        Self {
-            contents,
-            generation_config: Some(GenerationConfig::default()),
-            safety_settings: None,
-            tools: None,
-            system_instruction: None,
-            cached_content: None,
-            tool_config: None,
-            metadata: None,
-        }
+        Self { contents, generation_config: Some(GenerationConfig::default()), ..Self::default() }
     }
 
     /// Add generation configuration
@@ -208,12 +211,61 @@ impl GenerateContentRequest {
         self
     }
 
+    /// Add a label for billing reports
+    #[must_use]
+    pub fn with_label<K: Into<String>, V: Into<String>>(mut self, key: K, value: V) -> Self {
+        self.labels.insert(key.into(), value.into());
+        self
+    }
+
+    /// Screen the prompt and the response with Model Armor
+    #[must_use]
+    pub fn with_model_armor(mut self, config: ModelArmorConfig) -> Self {
+        self.model_armor_config = Some(config);
+        self
+    }
+
+    /// Write generated media to a Cloud Storage prefix, such as `gs://bucket/dir/`
+    #[must_use]
+    pub fn with_output_uri_prefix<S: Into<String>>(mut self, prefix: S) -> Self {
+        self.output_config = Some(MediaOutputConfig { output_uri_prefix: Some(prefix.into()) });
+        self
+    }
+
+    /// Set a request field that has no field here, by its name in the API
+    #[must_use]
+    pub fn with_extra<S: Into<String>>(mut self, name: S, value: serde_json::Value) -> Self {
+        self.extra.insert(name.into(), value);
+        self
+    }
+
     /// Attach request metadata.
     #[must_use]
     pub fn with_metadata(mut self, metadata: RequestMetadata) -> Self {
         self.metadata = Some(metadata);
         self
     }
+}
+
+/// Model Armor templates for a request, by their full resource names
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelArmorConfig {
+    /// Template that screens the prompt
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_template_name: Option<String>,
+    /// Template that screens the response
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_template_name: Option<String>,
+}
+
+/// Where Vertex stores generated media
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaOutputConfig {
+    /// Cloud Storage prefix, such as `gs://bucket/dir/`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_uri_prefix: Option<String>,
 }
 
 /// A Gemini 4 generation segment returned by the v1beta1 continuation API.

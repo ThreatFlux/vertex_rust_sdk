@@ -9,6 +9,8 @@ pub fn describe_thinking_settings(settings: &ThinkingSettings) -> String {
             ThinkingLevel::Low => "Level: Low".to_string(),
             ThinkingLevel::Medium => "Level: Medium".to_string(),
             ThinkingLevel::High => "Level: High".to_string(),
+            ThinkingLevel::XHigh => "Level: XHigh".to_string(),
+            other => format!("Level: {other:?}"),
         };
     }
 

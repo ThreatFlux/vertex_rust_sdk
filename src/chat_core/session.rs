@@ -69,11 +69,7 @@ impl ChatSession {
                 top_k: Some(40),
                 ..Default::default()
             }),
-            safety_settings: None,
-            tools: None,
-            tool_config: None,
-            cached_content: None,
-            metadata: None,
+            ..Default::default()
         }
     }
 }

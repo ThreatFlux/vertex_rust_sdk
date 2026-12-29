@@ -196,9 +196,8 @@ impl ContentRequestBuilder {
             },
             tools: if self.tools.is_empty() { None } else { Some(self.tools) },
             system_instruction: self.system_instruction,
-            cached_content: None,
-            tool_config: None,
             metadata: self.metadata,
+            ..GenerateContentRequest::default()
         }
     }
 }

@@ -18,7 +18,11 @@ pub use builtin_tools::{
 pub use code_execution::{
     CodeExecutionResult, CodeExecutionTool, ExecutableCode, Language, Outcome,
 };
-pub use config::{GenerationConfig, ResponseModality, ThinkingConfig, ThinkingLevel};
+pub use config::{
+    AudioResponseFormat, AutoRoutingMode, GenerationConfig, ImageResponseFormat, ManualRoutingMode,
+    MediaResolution, ResponseFormat, ResponseModality, RoutingConfig, TextResponseFormat,
+    ThinkingConfig, ThinkingLevel, VideoResponseFormat,
+};
 pub use content::{
     AnnotatedPart, Content, FileData, InlineData, Part, SpeechMetadata, ThinkingPart,
 };

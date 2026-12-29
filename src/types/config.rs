@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Thinking levels supported by Gemini models with thinking mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[non_exhaustive]
 pub enum ThinkingLevel {
     /// Minimize reasoning latency and token usage.
     Minimal,
@@ -10,6 +13,9 @@ pub enum ThinkingLevel {
     /// Balance reasoning depth with latency.
     Medium,
     High,
+    /// The deepest reasoning, for Gemini 4 Hydrogen and Neon and Gemini Helium.
+    #[serde(rename = "XHIGH")]
+    XHigh,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +114,12 @@ impl ThinkingConfig {
         Self::with_level(ThinkingLevel::High)
     }
 
+    /// Convenience for enabling the deepest thinking.
+    #[must_use]
+    pub const fn xhigh() -> Self {
+        Self::with_level(ThinkingLevel::XHigh)
+    }
+
     /// Returns the configured thinking budget, if any.
     #[must_use]
     pub const fn budget_value(&self) -> Option<i32> {
@@ -130,6 +142,7 @@ impl ThinkingConfig {
 /// Output modalities supported by Gemini content generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[non_exhaustive]
 pub enum ResponseModality {
     /// Text output.
     Text,
@@ -137,6 +150,153 @@ pub enum ResponseModality {
     Image,
     /// Generated speech audio.
     Audio,
+    /// Generated video.
+    Video,
+}
+
+/// Format and delivery of one kind of output.
+///
+/// This replaces `response_mime_type`, `response_schema`, `response_json_schema`
+/// and `image_config`, which Vertex has deprecated.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResponseFormat {
+    /// Format of text output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextResponseFormat>,
+    /// Format of image output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageResponseFormat>,
+    /// Format of audio output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioResponseFormat>,
+    /// Format of video output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoResponseFormat>,
+}
+
+impl ResponseFormat {
+    /// Return JSON that conforms to a JSON schema.
+    #[must_use]
+    pub fn json_schema(schema: Value) -> Self {
+        let mime_type = Some("APPLICATION_JSON".to_string());
+        Self {
+            text: Some(TextResponseFormat { mime_type, schema: Some(schema) }),
+            ..Self::default()
+        }
+    }
+}
+
+/// Format of text output.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextResponseFormat {
+    /// `APPLICATION_JSON` or `TEXT_PLAIN`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    /// JSON schema for `APPLICATION_JSON` output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<Value>,
+}
+
+/// Format and delivery of image output.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageResponseFormat {
+    /// `IMAGE_JPEG` or `IMAGE_PNG`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    /// Aspect ratio, such as `ASPECT_RATIO_SIXTEEN_BY_NINE`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<String>,
+    /// Size, such as `IMAGE_SIZE_TWO_K`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_size: Option<String>,
+    /// `INLINE` or `URI`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
+}
+
+/// Format and delivery of audio output.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioResponseFormat {
+    /// Encoding, such as `AUDIO_MP3`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    /// Sample rate in hertz.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample_rate: Option<i32>,
+    /// Bit rate of compressed audio, in bits per second.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bit_rate: Option<i32>,
+    /// `INLINE` or `URI`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
+}
+
+/// Format and delivery of video output.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoResponseFormat {
+    /// `ASPECT_RATIO_SIXTEEN_BY_NINE` or `ASPECT_RATIO_NINE_BY_SIXTEEN`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<String>,
+    /// Resolution, such as `1080p`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+    /// Length, such as `8s`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<String>,
+    /// `INLINE` or `URI`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
+    /// Cloud Storage location for `URI` delivery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gcs_uri: Option<String>,
+}
+
+/// How closely the model looks at images, video, and documents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MediaResolution {
+    /// Fewest tokens.
+    #[serde(rename = "MEDIA_RESOLUTION_LOW")]
+    Low,
+    #[serde(rename = "MEDIA_RESOLUTION_MEDIUM")]
+    Medium,
+    #[serde(rename = "MEDIA_RESOLUTION_HIGH")]
+    High,
+    /// Most detail. Only for a single part.
+    #[serde(rename = "MEDIA_RESOLUTION_ULTRA_HIGH")]
+    UltraHigh,
+}
+
+/// Which model answers a request that is sent to a routing endpoint.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutingConfig {
+    /// Let Vertex choose the model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_mode: Option<AutoRoutingMode>,
+    /// Name the model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual_mode: Option<ManualRoutingMode>,
+}
+
+/// What Vertex aims for when it chooses the model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoRoutingMode {
+    /// `PRIORITIZE_QUALITY`, `BALANCED`, or `PRIORITIZE_COST`.
+    pub model_routing_preference: String,
+}
+
+/// The model to route a request to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualRoutingMode {
+    /// Name of a public model.
+    pub model_name: String,
 }
 
 /// Generation configuration for content generation.
@@ -201,6 +361,51 @@ pub struct GenerationConfig {
     /// Vertex audio transcription options, such as `languageCodes` and `wordTimestamp`.
     #[serde(rename = "audioTranscriptionConfig", skip_serializing_if = "Option::is_none")]
     pub audio_transcription_config: Option<serde_json::Value>,
+
+    /// Format and delivery of each kind of output.
+    #[serde(rename = "responseFormat", skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<Vec<ResponseFormat>>,
+
+    /// Schema for structured output in JSON Schema. Vertex prefers
+    /// `response_format`.
+    #[serde(rename = "responseJsonSchema", skip_serializing_if = "Option::is_none")]
+    pub response_json_schema: Option<Value>,
+
+    /// How closely the model looks at the media in the request.
+    #[serde(rename = "mediaResolution", skip_serializing_if = "Option::is_none")]
+    pub media_resolution: Option<MediaResolution>,
+
+    /// Seed for mostly repeatable output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<i32>,
+
+    /// Penalty for words that already appeared, from -2.0 to 2.0.
+    #[serde(rename = "presencePenalty", skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f32>,
+
+    /// Penalty for words by how often they appeared, from -2.0 to 2.0.
+    #[serde(rename = "frequencyPenalty", skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f32>,
+
+    /// Whether to return the log probabilities of the chosen tokens.
+    #[serde(rename = "responseLogprobs", skip_serializing_if = "Option::is_none")]
+    pub response_logprobs: Option<bool>,
+
+    /// Number of other likely tokens to return for each chosen one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logprobs: Option<i32>,
+
+    /// Which model answers a routed request.
+    #[serde(rename = "routingConfig", skip_serializing_if = "Option::is_none")]
+    pub routing_config: Option<RoutingConfig>,
+
+    /// Whether the model understands timestamps in audio-only files.
+    #[serde(rename = "audioTimestamp", skip_serializing_if = "Option::is_none")]
+    pub audio_timestamp: Option<bool>,
+
+    /// Any other generation options, by their names in the API.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 impl Default for GenerationConfig {
@@ -234,7 +439,39 @@ impl GenerationConfig {
             image_config: None,
             speech_config: None,
             audio_transcription_config: None,
+            response_format: None,
+            response_json_schema: None,
+            media_resolution: None,
+            seed: None,
+            presence_penalty: None,
+            frequency_penalty: None,
+            response_logprobs: None,
+            logprobs: None,
+            routing_config: None,
+            audio_timestamp: None,
+            extra: BTreeMap::new(),
         }
+    }
+
+    /// Add the format and delivery of one kind of output.
+    #[must_use]
+    pub fn with_response_format(mut self, format: ResponseFormat) -> Self {
+        self.response_format.get_or_insert_default().push(format);
+        self
+    }
+
+    /// Set how closely the model looks at the media in the request.
+    #[must_use]
+    pub const fn with_media_resolution(mut self, resolution: MediaResolution) -> Self {
+        self.media_resolution = Some(resolution);
+        self
+    }
+
+    /// Set a generation option that has no field here, by its name in the API.
+    #[must_use]
+    pub fn with_extra(mut self, name: impl Into<String>, value: Value) -> Self {
+        self.extra.insert(name.into(), value);
+        self
     }
 
     /// Enable JSON structured output.
