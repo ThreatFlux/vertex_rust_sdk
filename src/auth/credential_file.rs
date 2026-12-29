@@ -163,7 +163,7 @@ impl CredentialFileAuth {
             require_https(&impersonation.url)?;
         }
         Ok(Self {
-            client: http_client(),
+            client: http_client()?,
             source,
             impersonation,
             quota_project,
@@ -180,7 +180,7 @@ impl CredentialFileAuth {
                 CachedToken { access_token, expires_at }
             }
             Source::Refresh { grant, rotated } => self.refresh_grant(grant, rotated).await?,
-            Source::External(account) => self.exchange_subject_token(account).await?,
+            Source::External(federation) => self.exchange_subject_token(federation).await?,
         };
         match &self.impersonation {
             Some(impersonation) => self.impersonate(impersonation, &token.access_token).await,
@@ -212,20 +212,20 @@ impl CredentialFileAuth {
     }
 
     /// Trade the identity provider's token for a Google one.
-    async fn exchange_subject_token(&self, account: &ExternalAccount) -> Result<CachedToken> {
-        let subject_token = self.subject_token(&account.credential_source).await?;
+    async fn exchange_subject_token(&self, federation: &ExternalAccount) -> Result<CachedToken> {
+        let subject_token = self.subject_token(&federation.credential_source).await?;
         let mut form = vec![
             ("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange".to_string()),
-            ("audience", account.audience.clone()),
+            ("audience", federation.audience.clone()),
             ("scope", CLOUD_PLATFORM_SCOPE.to_string()),
             ("requested_token_type", "urn:ietf:params:oauth:token-type:access_token".to_string()),
             ("subject_token", subject_token),
-            ("subject_token_type", account.subject_token_type.clone()),
+            ("subject_token_type", federation.subject_token_type.clone()),
         ];
-        let mut request = self.client.post(&account.token_url);
-        if let Some(client_id) = &account.client_id {
-            request = request.basic_auth(client_id, account.client_secret.as_ref());
-        } else if let Some(project) = &account.workforce_pool_user_project {
+        let mut request = self.client.post(&federation.token_url);
+        if let Some(client_id) = &federation.client_id {
+            request = request.basic_auth(client_id, federation.client_secret.as_ref());
+        } else if let Some(project) = &federation.workforce_pool_user_project {
             // The service expects this value to be percent-encoded JSON.
             let options = json!({"userProject": project}).to_string();
             form.push((
@@ -321,6 +321,9 @@ async fn read_source(file: &Value) -> Result<(Source, Option<Impersonation>)> {
             ] {
                 ensure!(unsupported.is_none(), "{kind} credential sources are not supported");
             }
+            if let Some(url) = &source.url {
+                require_private_source(url)?;
+            }
             ensure!(
                 source.file.is_some() || source.url.is_some(),
                 "Credential source has no file or URL"
@@ -335,7 +338,6 @@ async fn read_source(file: &Value) -> Result<(Source, Option<Impersonation>)> {
         // Accept any other file that holds a complete key, as before.
         Some(kind) if kind == "service_account" || file.get("private_key").is_some() => {
             let account = ServiceAccountAuth::from_json(&file.to_string()).await?;
-            require_https(&account.key.token_uri)?;
             Source::ServiceAccount(Box::new(account))
         }
         Some(kind) => bail!("Credential type {kind} is not supported"),
@@ -348,12 +350,37 @@ fn parse<T: DeserializeOwned>(file: &Value) -> Result<T> {
     T::deserialize(file).context("Failed to parse credential file")
 }
 
-/// Credentials go to these addresses, so only a local test may skip HTTPS.
-fn require_https(url: &str) -> Result<()> {
+/// Credentials go to these addresses, so only this machine may skip HTTPS.
+pub(super) fn require_https(url: &str) -> Result<()> {
     let url = Url::parse(url).context("Invalid URL in credential file")?;
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    ensure!(url.scheme() == "https" || local, "Credential file URL must use HTTPS");
+    ensure!(url.scheme() == "https" || is_loopback(&url), "Credential file URL must use HTTPS");
     Ok(())
+}
+
+/// The headers and the reply of a subject token request are secret, too.
+///
+/// Azure's metadata server, which Google documents as a source, has no HTTPS.
+/// Its link-local address is never routed beyond the host.
+fn require_private_source(url: &str) -> Result<()> {
+    let parsed = Url::parse(url).context("Invalid URL in credential file")?;
+    let is_metadata_server = matches!(
+        parsed.host(),
+        Some(url::Host::Ipv4(address)) if address.is_link_local()
+    );
+    if is_metadata_server {
+        Ok(())
+    } else {
+        require_https(url)
+    }
+}
+
+fn is_loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => name == "localhost",
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
 }
 
 async fn send<T: DeserializeOwned>(request: RequestBuilder, action: &str) -> Result<T> {

@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use jiff::SignedDuration;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
-use reqwest::Client;
+use reqwest::{redirect::Policy, Client};
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::future::Future;
@@ -17,6 +17,8 @@ use tokio::sync::{Mutex, RwLock};
 mod credential_file;
 
 pub use credential_file::CredentialFileAuth;
+
+use credential_file::require_https;
 
 const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
@@ -137,9 +139,16 @@ impl TokenCache {
     }
 }
 
-/// A client whose sign-in requests cannot hang, since every call waits for them.
-fn http_client() -> Client {
-    Client::builder().timeout(Duration::from_secs(30)).build().unwrap_or_default()
+/// A client for sign-in requests.
+///
+/// They cannot hang, since every call waits for them. They follow no redirects,
+/// which could carry a credential to an address that nobody checked.
+fn http_client() -> Result<Client> {
+    Client::builder()
+        .timeout(Duration::from_secs(30))
+        .redirect(Policy::none())
+        .build()
+        .context("Failed to create the HTTP client for sign-in")
 }
 
 /// Service account key structure
@@ -203,7 +212,7 @@ impl EnvAuth {
         let project_id = env::var("VERTEX_PROJECT_ID").ok();
 
         Ok(Self {
-            client: http_client(),
+            client: http_client()?,
             token: TokenCache::default(),
             private_key,
             client_email,
@@ -297,16 +306,17 @@ impl ServiceAccountAuth {
     ///
     /// # Errors
     ///
-    /// Returns an error when the file cannot be read or the JSON payload is
-    /// malformed.
+    /// Returns an error when the file cannot be read, the JSON payload is
+    /// malformed, or its token address does not use HTTPS.
     pub async fn from_file(path: impl AsRef<Path>) -> Result<Self> {
         let key_data =
             fs::read_to_string(path).await.context("Failed to read service account key file")?;
 
         let key: ServiceAccountKey =
             serde_json::from_str(&key_data).context("Failed to parse service account key")?;
+        require_https(&key.token_uri)?;
 
-        Ok(Self { client: http_client(), key, token: TokenCache::default() })
+        Ok(Self { client: http_client()?, key, token: TokenCache::default() })
     }
 
     /// Create from service account key JSON string
@@ -314,14 +324,15 @@ impl ServiceAccountAuth {
     /// # Errors
     ///
     /// Returns an error when the JSON payload cannot be parsed into a service
-    /// account key.
+    /// account key, or when its token address does not use HTTPS.
     // Preserve the established async API even when the implementation is synchronous.
     #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn from_json(json: &str) -> Result<Self> {
         let key: ServiceAccountKey =
             serde_json::from_str(json).context("Failed to parse service account key")?;
+        require_https(&key.token_uri)?;
 
-        Ok(Self { client: http_client(), key, token: TokenCache::default() })
+        Ok(Self { client: http_client()?, key, token: TokenCache::default() })
     }
 
     async fn expires_at(&self) -> Option<Timestamp> {
@@ -427,7 +438,7 @@ impl ApplicationDefaultCredentials {
             None => None,
         };
         Ok(Self {
-            client: http_client(),
+            client: http_client()?,
             file,
             file_in_use: AtomicBool::new(false),
             token: TokenCache::default(),

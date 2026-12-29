@@ -246,6 +246,13 @@ async fn unsupported_files_say_why() {
         (external(sts, json!({"environment_id": "aws1"})), "AWS credential sources"),
         (external(sts, json!({"executable": {"command": "get"}})), "executable credential"),
         (external(sts, json!({})), "no file or URL"),
+        (
+            external(
+                sts,
+                json!({"url": "http://id.example.com/token", "headers": {"Authorization": "x"}}),
+            ),
+            "HTTPS",
+        ),
         (external("http://sts.example.com/token", json!({"file": "/token"})), "HTTPS"),
         (json!({"type": "gdch_service_account"}), "gdch_service_account is not supported"),
         (
@@ -261,6 +268,14 @@ async fn unsupported_files_say_why() {
         let error = load(&file).await.err().expect("the file is not usable");
         assert!(format!("{error:#}").contains(reason), "{error:#}");
     }
+    // Azure's metadata server, which Google documents, has no HTTPS.
+    let azure = json!({
+        "url": "http://169.254.169.254/metadata/identity/oauth2/token?resource=vertex",
+        "headers": {"Metadata": "True"},
+        "format": {"type": "json", "subject_token_field_name": "access_token"},
+    });
+    assert!(load(&external(sts, azure)).await.is_ok());
+
     let missing = CredentialFileAuth::from_file("/nonexistent/key.json").await.err().unwrap();
     assert!(format!("{missing:#}").contains("/nonexistent/key.json"));
 }
@@ -290,4 +305,49 @@ async fn a_failed_sign_in_gives_its_reason() {
     let error = client.cache().list_caches(None, None).await.unwrap_err();
     assert!(error.to_string().contains("invalid_grant"), "{error}");
     refresh.assert_async().await;
+}
+
+#[tokio::test]
+async fn sign_in_does_not_follow_redirects() {
+    let mut server = Server::new_async().await;
+    let redirect = server
+        .mock("POST", "/token")
+        .with_status(307)
+        .with_header("location", "/elsewhere")
+        .create_async()
+        .await;
+    let elsewhere = server.mock("POST", "/elsewhere").expect(0).create_async().await;
+    let auth = load(&authorized_user(&server)).await.unwrap();
+    let error = auth.get_token().await.unwrap_err();
+    assert!(error.to_string().contains("307"), "{error}");
+    redirect.assert_async().await;
+    elsewhere.assert_async().await;
+}
+
+#[tokio::test]
+async fn subject_token_headers_do_not_follow_redirects() {
+    let mut server = Server::new_async().await;
+    let redirect = server
+        .mock("GET", "/oidc")
+        .match_header("x-secret", "runner")
+        .with_status(302)
+        .with_header("location", "/elsewhere")
+        .create_async()
+        .await;
+    let elsewhere = server.mock("GET", "/elsewhere").expect(0).create_async().await;
+    let auth = load(&json!({
+        "type": "external_account",
+        "audience": "audience",
+        "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+        "token_url": format!("{}/token", server.url()),
+        "credential_source": {
+            "url": format!("{}/oidc", server.url()),
+            "headers": {"X-Secret": "runner"},
+        },
+    }))
+    .await
+    .unwrap();
+    assert!(auth.get_token().await.is_err());
+    redirect.assert_async().await;
+    elsewhere.assert_async().await;
 }
