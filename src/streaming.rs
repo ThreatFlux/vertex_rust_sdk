@@ -105,12 +105,15 @@ impl SseParser {
 /// Reads events as plain JSON, and the `[DONE]` marker as `None`.
 struct JsonSseParser;
 
-impl SsePayloadParser<Option<Value>> for JsonSseParser {
-    fn parse(&self, payload: &str) -> Result<Option<Option<Value>>> {
+impl SsePayloadParser<Option<Result<Value>>> for JsonSseParser {
+    fn parse(&self, payload: &str) -> Result<Option<Option<Result<Value>>>> {
         match SseParser::data(payload).trim() {
             "" => Ok(None),
             "[DONE]" => Ok(Some(None)),
-            data => Ok(Some(serde_json::from_str(data)?)),
+            // Read as a `Value`, because `Option<Value>` would turn `null` into
+            // the end of the stream. An event that is not JSON is an item of its
+            // own, and does not end the stream either.
+            data => Ok(Some(Some(serde_json::from_str::<Value>(data).map_err(Into::into)))),
         }
     }
 }
@@ -120,7 +123,7 @@ pub(crate) fn json_events(response: Response) -> Pin<Box<dyn Stream<Item = Resul
     let events = SseStreamState::new(Box::pin(response.bytes_stream()), JsonSseParser)
         .into_events()
         .take_while(|event| future::ready(!matches!(event, Ok(None))))
-        .filter_map(|event| future::ready(event.transpose()));
+        .filter_map(|event| future::ready(event.unwrap_or_else(|error| Some(Err(error)))));
     Box::pin(events)
 }
 

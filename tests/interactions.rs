@@ -4,7 +4,7 @@
 mod common;
 
 use common::{client, post, TestAuth};
-use futures_util::TryStreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use mockito::{Matcher, Server};
 use serde_json::{json, Value};
 use threatflux_vertex_rust_sdk::{config::Config, VertexClient};
@@ -151,5 +151,41 @@ async fn json_events_with_mixed_line_endings_arrive_separately() {
     let events: Vec<Value> =
         client.create_interaction_stream(&request).await.unwrap().try_collect().await.unwrap();
     assert_eq!(events, [json!({"n": 1}), json!({"n": 2}), json!({"n": 3})]);
+    create.assert_async().await;
+}
+
+#[tokio::test]
+async fn a_json_null_does_not_end_the_stream() {
+    let mut server = Server::new_async().await;
+    let body = "data: null\n\ndata: {\"n\":1}\n\ndata: [DONE]\n\ndata: {\"n\":2}\n\n";
+    let chat = "/v1/projects/test-project/locations/global/endpoints/openapi/chat/completions";
+    let interaction = server.mock("POST", PATH).with_body(body).create_async().await;
+    let completion = server.mock("POST", chat).with_body(body).create_async().await;
+    let client = client(&server).await;
+    let request = json!({"model": "google/gemma-4-26b-a4b-it-maas"});
+    let expected = [Value::Null, json!({"n": 1})];
+    let events: Vec<Value> =
+        client.create_interaction_stream(&request).await.unwrap().try_collect().await.unwrap();
+    assert_eq!(events, expected);
+    let chunks: Vec<Value> =
+        client.stream_chat_completions(&request).await.unwrap().try_collect().await.unwrap();
+    assert_eq!(chunks, expected);
+    interaction.assert_async().await;
+    completion.assert_async().await;
+}
+
+#[tokio::test]
+async fn an_event_that_is_not_json_does_not_end_the_stream() {
+    let mut server = Server::new_async().await;
+    let body = "data: {\"n\":1}\n\ndata: {oops\n\ndata: {\"n\":2}\n\ndata: [DONE]\n\n";
+    let create = server.mock("POST", PATH).with_body(body).create_async().await;
+    let client = client(&server).await;
+    let request = json!({"model": "gemini-3.8-flash", "input": "Hi"});
+    let events: Vec<_> =
+        client.create_interaction_stream(&request).await.unwrap().collect::<Vec<_>>().await;
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0].as_ref().unwrap(), &json!({"n": 1}));
+    assert!(events[1].is_err());
+    assert_eq!(events[2].as_ref().unwrap(), &json!({"n": 2}));
     create.assert_async().await;
 }
