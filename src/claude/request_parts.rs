@@ -139,7 +139,8 @@ impl RequestTool {
 impl MessageRequest {
     /// Set the system prompt as text blocks, for example to cache part of it.
     ///
-    /// Replaces a prompt set with [`Self::system`].
+    /// Replaces a prompt set with [`Self::system`]. A request with blocks can be
+    /// sent, but not read back from JSON.
     #[must_use]
     pub fn system_blocks(mut self, blocks: &[ContentBlock]) -> Self {
         self.system = None;
@@ -150,8 +151,7 @@ impl MessageRequest {
     ///
     /// Not every model or project has fast mode.
     #[must_use]
-    pub fn fast_mode(mut self) -> Self {
-        self.beta.get_or_insert_with(Vec::new).push(CLAUDE_FAST_MODE_BETA_TAG.to_string());
+    pub fn fast_mode(self) -> Self {
         self.with_param("speed", json!("fast"))
     }
 }

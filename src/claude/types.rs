@@ -103,6 +103,7 @@ impl<'de> Deserialize<'de> for ContentBlock {
         // a call that came from code only together with its caller.
         if block.get("toolset_name").is_some_and(|name| !name.is_null())
             || block["caller"]["type"].as_str().is_some_and(|caller| caller != "direct")
+            || has_request_options(&block)
         {
             return Ok(Self::Other(block));
         }
@@ -166,6 +167,16 @@ impl ContentBlock {
             _ => None,
         }
     }
+}
+
+/// Whether a block that was meant for a request has options without a field.
+fn has_request_options(block: &Value) -> bool {
+    let options: &[&str] = if block["type"] == "document" {
+        &["cache_control", "citations", "context", "title"]
+    } else {
+        &["cache_control"]
+    };
+    options.iter().any(|option| block.get(option).is_some_and(|value| !value.is_null()))
 }
 
 /// Collection returned from a web search tool invocation.
@@ -433,7 +444,7 @@ impl WebSearchTool {
 }
 
 /// Envelope for request tools passed to the Claude API.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum RequestTool {
@@ -443,6 +454,25 @@ pub enum RequestTool {
     WebSearch(WebSearchTool),
     /// Any other tool, or a tool with more options, as its JSON object.
     Other(Value),
+}
+
+impl<'de> Deserialize<'de> for RequestTool {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let tool = Value::deserialize(deserializer)?;
+        // Use a typed variant only when it holds every field.
+        let typed = Tool::deserialize(&tool)
+            .map(Self::Function)
+            .or_else(|_| WebSearchTool::deserialize(&tool).map(Self::WebSearch));
+        Ok(typed
+            .ok()
+            .filter(|typed| {
+                let written = serde_json::to_value(typed).unwrap_or_default();
+                tool.as_object().is_some_and(|fields| {
+                    fields.iter().all(|(name, value)| value.is_null() || !written[name].is_null())
+                })
+            })
+            .unwrap_or(Self::Other(tool)))
+    }
 }
 
 impl From<Tool> for RequestTool {

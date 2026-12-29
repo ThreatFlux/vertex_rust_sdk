@@ -143,10 +143,14 @@ async fn sends_client_tools_and_fast_mode() {
         {"type": "memory_20250818", "name": "memory"},
         {"type": "computer_toolset_20260801", "configs": {"zoom": {"enabled": false}}},
         {"type": "browser_toolset_20260801"},
+        {
+            "type": "web_search_20250305", "name": "web_search",
+            "cache_control": {"type": "ephemeral"}
+        },
     ]);
     let mock = server
         .mock("POST", format!("{MODELS}/claude-opus-5-5:rawPredict").as_str())
-        .match_header("anthropic-beta", "fast-mode-2026-02-01")
+        .match_header("anthropic-beta", "fast-mode-2026-02-01,web-search-2025-03-05,x-1")
         .match_body(Matcher::PartialJson(json!({"speed": "fast", "tools": tools})))
         .with_body(r#"{"id":"m","type":"message","role":"assistant","content":[]}"#)
         .create_async()
@@ -157,9 +161,11 @@ async fn sends_client_tools_and_fast_mode() {
         RequestTool::memory(),
         RequestTool::computer_toolset().with_field("configs", json!({"zoom": {"enabled": false}})),
         RequestTool::browser_toolset(),
+        RequestTool::from(WebSearchTool::new()).with_cache_control(&CacheControl::ephemeral()),
     ]
     .into_iter()
-    .fold(MessageRequest::new().fast_mode(), MessageRequest::add_request_tool);
+    .fold(MessageRequest::new().fast_mode(), MessageRequest::add_request_tool)
+    .enable_beta_features(vec!["x-1".to_string()]);
     client(&server).await.claude_message("claude-opus-5-5", &request).await.unwrap();
     mock.assert_async().await;
 
@@ -177,7 +183,8 @@ async fn counts_the_tokens_of_a_request() {
         "messages": [{"role": "user", "content": [{"type": "text", "text": "Hi"}]}],
         "thinking": {"type": "adaptive"},
         "output_config": {"effort": "high"},
-        "tools": [{"type": "web_search_20250305", "name": "web_search"}],
+        "tools": [{"type": "bash_20250124", "name": "bash"}],
+        "context_management": {"edits": []},
     });
     let mock = raw_predict(&mut server, "count-tokens", body, json!({"input_tokens": 2095})).await;
     let request = MessageRequest::new()
@@ -187,9 +194,30 @@ async fn counts_the_tokens_of_a_request() {
         .temperature(0.5)
         .add_stop_sequence("END")
         .thinking(ThinkingConfig::adaptive(ThinkingEffort::High))
-        .add_web_search_tool(WebSearchTool::new());
+        .add_request_tool(RequestTool::bash())
+        .with_param("context_management", json!({"edits": []}));
     let client = client(&server).await;
     assert_eq!(client.claude_count_tokens("claude-opus-5-5", &request).await.unwrap(), 2095);
     assert!(client.claude_count_tokens("gemini-3.8-flash", &request).await.is_err());
     mock.assert_async().await;
+}
+
+#[test]
+fn stored_blocks_and_tools_keep_their_options() {
+    let block = ContentBlock::document(DocumentSource::base64("application/pdf", "JVBERi0="))
+        .with_title("Report")
+        .with_cache_control(&CacheControl::ephemeral_1h());
+    let json = serde_json::to_string(&block).unwrap();
+    assert_eq!(serde_json::from_str::<ContentBlock>(&json).unwrap(), block);
+
+    let tool = Tool::new("lookup", "Look up", json!({"type": "object"}));
+    for tool in [
+        RequestTool::from(tool.clone()),
+        RequestTool::from(tool).with_field("strict", json!(true)),
+        RequestTool::from(WebSearchTool::new().with_max_uses(Some(3))),
+        RequestTool::memory(),
+    ] {
+        let json = serde_json::to_string(&tool).unwrap();
+        assert_eq!(serde_json::from_str::<RequestTool>(&json).unwrap(), tool);
+    }
 }

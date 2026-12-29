@@ -1,7 +1,7 @@
 use crate::claude::{
     ClaudeSseParser, MessageRequest, MessageResponse, RequestTool, StreamEvent, ToolChoice,
-    WebSearchToolType, CLAUDE_LONG_CONTEXT_BETA_TAG, CLAUDE_WEB_SEARCH_BETA_TAG,
-    CLAUDE_WEB_SEARCH_V2_BETA_TAG,
+    WebSearchToolType, CLAUDE_FAST_MODE_BETA_TAG, CLAUDE_LONG_CONTEXT_BETA_TAG,
+    CLAUDE_WEB_SEARCH_BETA_TAG, CLAUDE_WEB_SEARCH_V2_BETA_TAG,
 };
 use crate::client::{effective_model_name, VertexClient};
 use crate::error::{Result, VertexError};
@@ -123,7 +123,8 @@ impl VertexClient {
     ///
     /// Counts messages, system prompt, tools, thinking and output settings.
     /// The result is an estimate that can differ slightly from the usage that
-    /// Claude reports.
+    /// Claude reports. Claude refuses to count requests with server tools, such
+    /// as web search.
     ///
     /// # Errors
     ///
@@ -136,7 +137,9 @@ impl VertexClient {
         }
         let mut payload = claude_payload(request, false)?;
         if let Some(fields) = payload.as_object_mut() {
-            fields.retain(|name, _| COUNTED_FIELDS.contains(&name.as_str()));
+            for name in UNCOUNTED_FIELDS {
+                fields.remove(name);
+            }
             fields.insert("model".to_string(), effective_model_name(&descriptor).into());
         }
 
@@ -164,18 +167,9 @@ struct TokenCount {
     input_tokens: u32,
 }
 
-/// Request fields that the token counting endpoint takes besides `model`.
-const COUNTED_FIELDS: [&str; 9] = [
-    "anthropic_version",
-    "cache_control",
-    "messages",
-    "output_config",
-    "speed",
-    "system",
-    "thinking",
-    "tool_choice",
-    "tools",
-];
+/// Request fields that only running a request takes.
+const UNCOUNTED_FIELDS: [&str; 7] =
+    ["max_tokens", "metadata", "stop_sequences", "stream", "temperature", "top_k", "top_p"];
 
 fn claude_payload(request: &MessageRequest, streaming: bool) -> Result<Value> {
     let mut payload = serde_json::to_value(request).map_err(VertexError::Serialization)?;
@@ -299,6 +293,11 @@ fn beta_header_value(request: &MessageRequest) -> Option<String> {
         Some(WebSearchToolType::VertexWebSearch) | None => {}
     }
 
+    // Some models refuse `speed` without it.
+    if request.extra_params.get("speed") == Some(&json!("fast")) {
+        maybe_push_beta_tag(&mut tags, CLAUDE_FAST_MODE_BETA_TAG.to_string());
+    }
+
     if tags.is_empty() {
         None
     } else {
@@ -345,7 +344,9 @@ fn web_search_tool_version(request: &MessageRequest) -> Option<WebSearchToolType
     request.tools.as_ref().and_then(|tools| {
         tools.iter().find_map(|tool| match tool {
             RequestTool::WebSearch(ws) => Some(ws.tool_type.clone()),
-            RequestTool::Function(_) | RequestTool::Other(_) => None,
+            // A web search tool with more options, such as a cache setting.
+            RequestTool::Other(tool) => WebSearchToolType::deserialize(&tool["type"]).ok(),
+            RequestTool::Function(_) => None,
         })
     })
 }
