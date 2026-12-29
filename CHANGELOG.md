@@ -236,6 +236,8 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   redirects and use no proxy.
 - A gcloud CLI that is signed in but fails is an error, instead of a silent
   switch to the account of the metadata service.
+- Errors of a failed sign-in, which can end up in logs, give the HTTP status and a
+  standard error code, and no longer the whole reply.
 - Refuse credentials for another cloud (`universe_domain`).
 - **Breaking:** a service account key whose `token_uri` does not use HTTPS is
   refused, except on the local machine.

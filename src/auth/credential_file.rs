@@ -5,9 +5,9 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use async_trait::async_trait;
-use reqwest::{Client, RequestBuilder, Url};
+use reqwest::{Client, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -408,14 +408,51 @@ fn is_loopback(url: &Url) -> bool {
     }
 }
 
-async fn send<T: DeserializeOwned>(request: RequestBuilder, action: &str) -> Result<T> {
+/// Send a sign-in request.
+///
+/// Errors end up in logs, so they never repeat the body of a reply.
+pub(super) async fn send<T: DeserializeOwned>(request: RequestBuilder, action: &str) -> Result<T> {
     let response = request.send().await.with_context(|| format!("{action} failed"))?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await?;
-        bail!("{action} failed with HTTP {status}: {body}");
+    let status = response.status();
+    if status.is_success() {
+        return read_reply(response, action).await;
     }
-    response.json().await.with_context(|| format!("{action} returned an unexpected reply"))
+    let reply: OAuthError = response.json().await.unwrap_or_default();
+    match reply.known_code() {
+        Some(code) => bail!("{action} failed with HTTP {status}: {code}"),
+        None => bail!("{action} failed with HTTP {status}"),
+    }
+}
+
+pub(super) async fn read_reply<T: DeserializeOwned>(response: Response, action: &str) -> Result<T> {
+    let body =
+        response.bytes().await.with_context(|| format!("{action} did not finish its reply"))?;
+    // The parser's own message can quote the body.
+    serde_json::from_slice(&body).map_err(|_| anyhow!("{action} returned an unexpected reply"))
+}
+
+#[derive(Default, Deserialize)]
+struct OAuthError {
+    #[serde(default)]
+    error: Value,
+}
+
+impl OAuthError {
+    /// The error code, if it is one that the OAuth standards define.
+    fn known_code(&self) -> Option<&'static str> {
+        let code = self.error.as_str()?;
+        [
+            "invalid_request",
+            "invalid_client",
+            "invalid_grant",
+            "unauthorized_client",
+            "unsupported_grant_type",
+            "invalid_scope",
+            "invalid_target",
+        ]
+        .into_iter()
+        .find(|known| *known == code)
+    }
 }
 
 pub(super) fn env_quota_project() -> Option<String> {
@@ -430,7 +467,10 @@ pub(super) fn well_known_file() -> Option<PathBuf> {
         if cfg!(windows) {
             env::var_os("APPDATA").map(|data| PathBuf::from(data).join("gcloud"))
         } else {
-            env::home_dir().map(|home| home.join(".config/gcloud"))
+            // Service users can have `/dev/null` as home, which holds no files.
+            env::home_dir()
+                .filter(|home| home.metadata().map_or(true, |home| home.is_dir()))
+                .map(|home| home.join(".config/gcloud"))
         }
     })?;
     Some(directory.join("application_default_credentials.json"))

@@ -41,9 +41,9 @@ implemented.
    4. The Google Cloud metadata service for the attached default service
       account.
 
-   The gcloud CLI is skipped when it is missing or nobody is signed in to it.
-   When it fails for another reason, the call fails with its message, because the
-   metadata service may stand for another account. An empty `GOOGLE_ACCESS_TOKEN`
+   The gcloud CLI is skipped only when it is missing or nobody is signed in to it.
+   When it cannot be run or fails for another reason, the call fails with that
+   reason, because the metadata service may stand for another account. An empty `GOOGLE_ACCESS_TOKEN`
    counts as unset.
 
 Partial inline service-account variables do not select `EnvAuth`; resolution
@@ -79,7 +79,8 @@ A federation file names the addresses that receive tokens. Load only files from
 a source you trust. The addresses that receive credentials must use HTTPS, except
 on the local machine. A subject token can also come from a link-local address over
 HTTP, because Azure's metadata server has no HTTPS. Sign-in requests follow no
-redirects and use no proxy.
+redirects and use no proxy. When one fails, the error gives the HTTP status and a
+standard OAuth error code such as `invalid_grant`, and never the rest of the reply.
 
 ### Local gcloud behavior
 
@@ -230,8 +231,9 @@ then the model's default. Every Claude model defaults to `global`, because
 regional endpoints only serve older Claude models. Gemini generation models from
 Gemini 3 on also default to `global`, including IDs that this release does not
 know. A location that you configure always counts. Locations hold only letters,
-digits and hyphens; a client with any other value is refused, because the value
-becomes part of the host name. The SDK uses the
+digits and hyphens. A client with any other value, also one from the environment,
+is refused, because the value becomes part of the host name. So is a configuration
+that names a publisher twice with different locations. The SDK uses the
 `aiplatform.us.rep.googleapis.com` and `aiplatform.eu.rep.googleapis.com` hosts
 for multi-region requests. Some recognized model IDs also have version rules. Use
 `VertexClient::context_for_model` with a `ModelDescriptor` to inspect the endpoint

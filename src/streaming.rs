@@ -89,8 +89,13 @@ impl SseParser {
                 if let Ok(error) = serde_json::from_str::<ApiError>(&data_payload) {
                     return Err(error.into());
                 }
-                // The payload can hold private model output, so only log the error.
-                log::warn!("Failed to parse {} bytes of SSE data: {e}", data_payload.len());
+                // The payload can hold private model output, and the error can quote it.
+                log::warn!(
+                    "Failed to parse {} bytes of SSE data: {:?} error in column {}",
+                    data_payload.len(),
+                    e.classify(),
+                    e.column()
+                );
                 Err(VertexError::streaming(format!("Failed to parse streaming response: {e}")))
             }
         }

@@ -19,7 +19,7 @@ mod credential_file;
 
 pub use credential_file::CredentialFileAuth;
 
-use credential_file::{check_universe, require_https};
+use credential_file::{check_universe, read_reply, require_https, send};
 
 const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
@@ -265,20 +265,11 @@ impl EnvAuth {
         let params =
             [("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", jwt)];
 
-        let response = self
-            .client
-            .post("https://oauth2.googleapis.com/token")
-            .form(&params)
-            .send()
-            .await
-            .context("Failed to exchange JWT for token")?;
-
-        if !response.status().is_success() {
-            let error_text = response.text().await?;
-            anyhow::bail!("Token exchange failed: {error_text}");
-        }
-
-        response.json::<TokenResponse>().await.context("Failed to parse token response")
+        send(
+            self.client.post("https://oauth2.googleapis.com/token").form(&params),
+            "Token exchange",
+        )
+        .await
     }
 }
 
@@ -378,20 +369,7 @@ impl ServiceAccountAuth {
         let params =
             [("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", jwt)];
 
-        let response = self
-            .client
-            .post(&self.key.token_uri)
-            .form(&params)
-            .send()
-            .await
-            .context("Failed to exchange JWT for token")?;
-
-        if !response.status().is_success() {
-            let error_text = response.text().await?;
-            anyhow::bail!("Token exchange failed: {error_text}");
-        }
-
-        response.json::<TokenResponse>().await.context("Failed to parse token response")
+        send(self.client.post(&self.key.token_uri).form(&params), "Token exchange").await
     }
 }
 
@@ -493,10 +471,8 @@ impl ApplicationDefaultCredentials {
             .await
         {
             if response.status().is_success() {
-                return response
-                    .json::<TokenResponse>()
-                    .await
-                    .context("Failed to parse metadata token")?
+                return read_reply::<TokenResponse>(response, "Metadata service")
+                    .await?
                     .into_cached();
             }
         }
@@ -513,8 +489,9 @@ impl ApplicationDefaultCredentials {
 /// Any other failure is an error, because the next source may be another account.
 async fn gcloud_token() -> Result<Option<String>> {
     let command = Command::new("gcloud").args(["auth", "print-access-token"]).output().await;
-    let Ok(output) = command else {
-        return Ok(None);
+    let output = match command {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        output => output.context("Failed to run gcloud auth print-access-token")?,
     };
     if output.status.success() {
         let token = String::from_utf8(output.stdout)?.trim().to_string();
@@ -530,8 +507,7 @@ async fn gcloud_token() -> Result<Option<String>> {
 
 fn is_missing(error: &anyhow::Error) -> bool {
     let error = error.root_cause().downcast_ref::<std::io::Error>();
-    error
-        .is_some_and(|error| matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+    error.is_some_and(|error| error.kind() == ErrorKind::NotFound)
 }
 
 #[async_trait]
@@ -612,6 +588,20 @@ mod tests {
         let empty = TokenCache::default();
         let error = empty.renew(async { anyhow::bail!("busy") }).await.unwrap_err();
         assert_eq!(error.to_string(), "busy");
+    }
+
+    #[tokio::test]
+    async fn an_unexpected_reply_is_not_repeated_either() {
+        let mut server = mockito::Server::new_async().await;
+        let body =
+            r#"{"access_token": "t", "token_type": "Bearer", "expires_in": "private-marker"}"#;
+        let reply = server.mock("GET", "/").with_body(body).create_async().await;
+        let request = http_client().unwrap().get(server.url());
+        let error = send::<TokenResponse>(request, "Token refresh").await.unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.contains("unexpected reply") && !error.contains("private"), "{error}");
+        reply.assert_async().await;
+        drop(server);
     }
 
     #[tokio::test]
@@ -763,12 +753,15 @@ mod tests {
             std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o755)).unwrap();
             results.push(gcloud_token().await.map_err(|error| error.to_string()));
         }
+        std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let not_executable = gcloud_token().await.map_err(|error| error.to_string());
         std::fs::remove_file(&gcloud).unwrap();
         results.push(gcloud_token().await.map_err(|error| error.to_string()));
         env::set_var("PATH", path);
 
         assert!(results[0].as_ref().unwrap_err().contains("Reauthentication failed"));
         assert!(results[1].is_err());
+        assert!(not_executable.unwrap_err().contains("Failed to run gcloud"));
         assert_eq!(results[2..], [Ok(None), Ok(Some("cli-token".to_string())), Ok(None)]);
     }
 
@@ -799,6 +792,10 @@ mod tests {
         std::fs::create_dir(&file).unwrap();
         let adc = ApplicationDefaultCredentials::new().await.unwrap();
         let unreadable = adc.get_token().await;
+        // The same goes for a configuration directory that is a file.
+        env::set_var("CLOUDSDK_CONFIG", &gcloud);
+        let adc = ApplicationDefaultCredentials::new().await.unwrap();
+        let not_a_directory = adc.get_token().await;
         env::set_var("GOOGLE_ACCESS_TOKEN", "env-token");
         let explicit = adc.get_token().await;
         env::set_var("PATH", path);
@@ -808,6 +805,7 @@ mod tests {
         assert!(asked_without_file);
         let error = format!("{:#}", unreadable.unwrap_err());
         assert!(error.contains("application_default_credentials.json"), "{error}");
+        assert!(not_a_directory.is_err());
         assert!(!asked.exists(), "the gcloud CLI was asked");
         assert_eq!(explicit.unwrap(), "env-token");
     }

@@ -89,15 +89,11 @@ impl VertexClient {
         location: &str,
         auth_provider: Box<dyn AuthProvider>,
     ) -> Result<Self> {
-        let mut config = Config {
+        let config = Config {
             project_id: project_id.to_string(),
             region: location.to_string(),
             ..Config::default()
         };
-
-        if let Some(anthropic_location) = Config::anthropic_location_override() {
-            config.publisher_locations.insert("anthropic".to_string(), anthropic_location);
-        }
 
         Self::with_config_and_auth_provider(config, auth_provider).await
     }
@@ -117,7 +113,14 @@ impl VertexClient {
 
     // Preserve the established async API even when the implementation is synchronous.
     #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
-    async fn build_with_auth(config: Config, auth_provider: Box<dyn AuthProvider>) -> Result<Self> {
+    async fn build_with_auth(
+        mut config: Config,
+        auth_provider: Box<dyn AuthProvider>,
+    ) -> Result<Self> {
+        config.publisher_locations = effective_publisher_locations(
+            config.publisher_locations,
+            Config::anthropic_location_override(),
+        )?;
         if let Err(err) = config.validate() {
             return Err(VertexError::configuration(err.to_string()));
         }
@@ -136,7 +139,6 @@ impl VertexClient {
         let default_endpoint = endpoint_for_region(&config.region);
         let custom_base_url =
             config.base_url_override.is_some() || !base_url.eq_ignore_ascii_case(&default_endpoint);
-        let publisher_locations = Self::prepare_publisher_locations(config.publisher_locations);
 
         Ok(Self {
             project_id: config.project_id.clone(),
@@ -146,22 +148,10 @@ impl VertexClient {
             base_url,
             request_timeout,
             max_retries: config.max_retries,
-            publisher_locations,
+            publisher_locations: config.publisher_locations,
             custom_base_url,
             api_version: config.api_version,
         })
-    }
-
-    /// Publisher names are lowercase. The environment only fills a gap here.
-    fn prepare_publisher_locations(configured: HashMap<String, String>) -> HashMap<String, String> {
-        let mut locations: HashMap<_, _> = configured
-            .into_iter()
-            .map(|(publisher, location)| (publisher.to_ascii_lowercase(), location))
-            .collect();
-        if let Some(location) = Config::anthropic_location_override() {
-            locations.entry("anthropic".to_string()).or_insert(location);
-        }
-        locations
     }
 
     /// Get the project ID
@@ -210,8 +200,7 @@ impl VertexClient {
 
     /// The location that the configuration sets for a publisher.
     pub(crate) fn publisher_location(&self, publisher: &str) -> Option<String> {
-        let location = self.publisher_locations.get(publisher)?.trim();
-        (!location.is_empty()).then(|| location.to_ascii_lowercase())
+        self.publisher_locations.get(publisher).cloned()
     }
 
     /// The location that a full model name fixes, for calls that start work in
@@ -626,6 +615,34 @@ pub(crate) fn with_page_query(
     Ok(url.into())
 }
 
+/// Bring the locations into the form that the client uses.
+///
+/// Names and locations are lowercase, and empty locations count as not set. The
+/// environment only fills a gap.
+fn effective_publisher_locations(
+    configured: HashMap<String, String>,
+    anthropic_fallback: Option<String>,
+) -> Result<HashMap<String, String>> {
+    let mut locations = HashMap::new();
+    for (publisher, location) in configured {
+        let publisher = publisher.trim().to_ascii_lowercase();
+        let location = location.trim().to_ascii_lowercase();
+        if location.is_empty() {
+            continue;
+        }
+        let other = locations.insert(publisher.clone(), location.clone());
+        if other.is_some_and(|other| other != location) {
+            return Err(VertexError::configuration(format!(
+                "publisher_locations names {publisher} twice, with different locations"
+            )));
+        }
+    }
+    if let Some(location) = anthropic_fallback {
+        locations.entry("anthropic".to_string()).or_insert_with(|| location.to_ascii_lowercase());
+    }
+    Ok(locations)
+}
+
 fn default_model_location(publisher: &str, model: &str) -> Option<&'static str> {
     match publisher.to_ascii_lowercase().as_str() {
         "anthropic" => Some(DEFAULT_ANTHROPIC_LOCATION),
@@ -912,6 +929,20 @@ mod tests {
             let context = client.model_request_context(&descriptor);
             assert_eq!(context.resource_path.split('/').nth(3), Some(expected));
         }
+    }
+
+    #[test]
+    fn publisher_locations_are_brought_into_one_form() {
+        let locations = |entries: &[(&str, &str)], fallback: Option<&str>| {
+            let entries = entries.iter().map(|(p, l)| ((*p).to_string(), (*l).to_string()));
+            effective_publisher_locations(entries.collect(), fallback.map(ToString::to_string))
+        };
+        let both = locations(&[(" Anthropic", "EU "), ("google", "")], Some("us-east5")).unwrap();
+        assert_eq!(both, HashMap::from([("anthropic".to_string(), "eu".to_string())]));
+        let filled = locations(&[("anthropic", " ")], Some("US")).unwrap();
+        assert_eq!(filled["anthropic"], "us");
+        assert!(locations(&[("anthropic", "eu"), ("Anthropic", "us")], None).is_err());
+        assert!(locations(&[("anthropic", "eu"), ("Anthropic", "EU")], None).is_ok());
     }
 
     #[tokio::test]
