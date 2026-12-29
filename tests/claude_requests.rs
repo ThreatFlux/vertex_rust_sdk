@@ -76,10 +76,9 @@ async fn caches_single_blocks_tools_and_the_system_prompt() {
     assert_eq!(serde_json::to_value(request).unwrap()["system"], "text");
 }
 
-#[tokio::test]
-async fn citations_are_a_setting_of_each_document() {
+fn request_with_documents() -> MessageRequest {
     let pdf = DocumentSource::base64("application/pdf", "JVBERi0=");
-    let request = user(vec![
+    user(vec![
         ContentBlock::document(pdf).with_title("Report").with_context("Draft of May"),
         ContentBlock::text_document("The grass is green.").with_citations(false),
         ContentBlock::tool_result_blocks(
@@ -90,9 +89,13 @@ async fn citations_are_a_setting_of_each_document() {
             ],
         ),
     ])
-    .enable_citations();
+    .enable_citations()
+}
+
+#[tokio::test]
+async fn citations_are_a_setting_of_each_document() {
     sent(
-        request,
+        request_with_documents(),
         json!({
             "anthropic_version": "vertex-2023-10-16",
             "max_tokens": 256,

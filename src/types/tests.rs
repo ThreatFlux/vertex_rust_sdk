@@ -412,11 +412,11 @@ fn one_unknown_part_does_not_fail_a_reply() {
     assert_eq!(serde_json::to_value(&content.parts).unwrap(), parts);
 }
 
-#[test]
-fn built_in_tools_serialize_as_documented() {
-    let store = "projects/p/locations/global/collections/default_collection/dataStores/d";
-    let corpus = "projects/p/locations/us-central1/ragCorpora/1";
-    let mut rag = RetrievalTool::rag_corpus(corpus);
+const DATA_STORE: &str = "projects/p/locations/global/collections/default_collection/dataStores/d";
+const RAG_CORPUS: &str = "projects/p/locations/us-central1/ragCorpora/1";
+
+fn built_in_tools() -> Vec<Tool> {
+    let mut rag = RetrievalTool::rag_corpus(RAG_CORPUS);
     rag.vertex_rag_store.as_mut().unwrap().rag_retrieval_config = Some(RagRetrievalConfig {
         top_k: Some(3),
         filter: Some(RagRetrievalFilter {
@@ -425,14 +425,14 @@ fn built_in_tools_serialize_as_documented() {
         }),
         ranking: None,
     });
-    let tools = vec![
+    vec![
         Tool::url_context(),
         Tool::google_maps(),
         Tool::computer_use(ComputerUseTool {
             excluded_predefined_functions: vec!["drag_and_drop".into()],
             ..ComputerUseTool::browser()
         }),
-        Tool::retrieval(RetrievalTool::data_store(store)),
+        Tool::retrieval(RetrievalTool::data_store(DATA_STORE)),
         Tool::retrieval(rag),
         Tool::enterprise_web_search(),
         Tool::ParallelAiSearch {
@@ -445,7 +445,12 @@ fn built_in_tools_serialize_as_documented() {
             exa_ai_search: ExaAiSearchTool { api_key: "exa-key".into(), ..Default::default() },
         },
         Tool::Other(serde_json::json!({"brandNew": {}})),
-    ];
+    ]
+}
+
+#[test]
+fn built_in_tools_serialize_as_documented() {
+    let tools = built_in_tools();
     assert!(!format!("{tools:?}").contains("exa-key"));
 
     let expected = serde_json::json!([
@@ -455,9 +460,9 @@ fn built_in_tools_serialize_as_documented() {
             "environment": "ENVIRONMENT_BROWSER",
             "excludedPredefinedFunctions": ["drag_and_drop"]
         }},
-        {"retrieval": {"vertexAiSearch": {"datastore": store}}},
+        {"retrieval": {"vertexAiSearch": {"datastore": DATA_STORE}}},
         {"retrieval": {"vertexRagStore": {
-            "ragResources": [{"ragCorpus": corpus}],
+            "ragResources": [{"ragCorpus": RAG_CORPUS}],
             "ragRetrievalConfig": {"topK": 3, "filter": {"vectorDistanceThreshold": 0.5}}
         }}},
         {"enterpriseWebSearch": {}},
@@ -493,9 +498,8 @@ fn tool_config_works_without_function_calling() {
     );
 }
 
-#[test]
-fn new_request_and_generation_fields_serialize_as_documented() {
-    let config = GenerationConfig {
+fn config_with_new_fields() -> GenerationConfig {
+    GenerationConfig {
         seed: Some(7),
         presence_penalty: Some(0.5),
         frequency_penalty: Some(-0.5),
@@ -512,9 +516,13 @@ fn new_request_and_generation_fields_serialize_as_documented() {
     .with_thinking_level(ThinkingLevel::XHigh)
     .with_media_resolution(MediaResolution::High)
     .with_response_format(ResponseFormat::json_schema(serde_json::json!({"type": "object"})))
-    .with_extra("enableAffectiveDialog", true.into());
+    .with_extra("enableAffectiveDialog", true.into())
+}
+
+#[test]
+fn new_request_and_generation_fields_serialize_as_documented() {
     let request = crate::GenerateContentRequest::new("Hi")
-        .with_generation_config(config)
+        .with_generation_config(config_with_new_fields())
         .with_label("team", "search")
         .with_output_uri_prefix("gs://bucket/out/")
         .with_model_armor(crate::ModelArmorConfig {

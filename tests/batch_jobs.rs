@@ -34,6 +34,20 @@ async fn client_in(server: &ServerGuard, region: &str) -> VertexClient {
     VertexClient::with_config_and_auth_provider(config, Box::new(TestAuth)).await.unwrap()
 }
 
+fn finished_job(name: &str) -> serde_json::Value {
+    json!({
+        "name": name, "displayName": "my-batch",
+        "model": "publishers/google/models/gemini-3.8-flash",
+        "outputInfo": {"gcsOutputDirectory": "gs://bucket/answers/prediction-model-2026-12-29T10:00:00.123456Z"},
+        "state": "JOB_STATE_PARTIALLY_SUCCEEDED",
+        "partialFailures": [{"code": 5, "message": "File not found", "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo"}]}],
+        "completionStats": {"successfulCount": "9007199254740993", "failedCount": "2", "incompleteCount": "-1"},
+        "createTime": "2026-12-29T10:00:00.123456Z", "startTime": "2026-12-29T10:05:00Z",
+        "endTime": "2026-12-29T11:00:00Z", "updateTime": "2026-12-29T11:00:00Z",
+        "aFieldOfTheFuture": {"kept": false}
+    })
+}
+
 #[tokio::test]
 async fn a_job_runs_where_its_model_is_served_and_is_read_by_name() {
     let mut server = Server::new_async().await;
@@ -62,23 +76,7 @@ async fn a_job_runs_where_its_model_is_served_and_is_read_by_name() {
         }),
     )
     .await;
-    let read = get(
-        &mut server,
-        &format!("/v1/{name}"),
-        &json!({
-            "name": name, "displayName": "my-batch",
-            "model": "publishers/google/models/gemini-3.8-flash",
-            "inputConfig": input, "outputConfig": output,
-            "outputInfo": {"gcsOutputDirectory": "gs://bucket/answers/prediction-model-2026-12-29T10:00:00.123456Z"},
-            "state": "JOB_STATE_PARTIALLY_SUCCEEDED",
-            "partialFailures": [{"code": 5, "message": "File not found", "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo"}]}],
-            "completionStats": {"successfulCount": "9007199254740993", "failedCount": "2", "incompleteCount": "-1"},
-            "createTime": "2026-12-29T10:00:00.123456Z", "startTime": "2026-12-29T10:05:00Z",
-            "endTime": "2026-12-29T11:00:00Z", "updateTime": "2026-12-29T11:00:00Z",
-            "aFieldOfTheFuture": {"kept": false}
-        }),
-    )
-    .await;
+    let read = get(&mut server, &format!("/v1/{name}"), &finished_job(&name)).await;
 
     let client = client(&server).await;
     let request = job("gemini-3.8-flash")

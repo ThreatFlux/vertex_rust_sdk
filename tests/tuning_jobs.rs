@@ -14,23 +14,76 @@ use threatflux_vertex_rust_sdk::{
 
 const PARENT: &str = "projects/test-project/locations/us-central1";
 
+fn supervised_spec() -> serde_json::Value {
+    json!({
+        "trainingDatasetUri": "gs://bucket/train.jsonl",
+        "validationDatasetUri": "gs://bucket/validate.jsonl",
+        "hyperParameters": {"epochCount": 4, "learningRateMultiplier": 0.5, "adapterSize": "ADAPTER_SIZE_FOUR"},
+        "exportLastCheckpointOnly": false
+    })
+}
+
+fn supervised_job() -> TuningJob {
+    let spec = SupervisedTuningSpec::new("gs://bucket/train.jsonl")
+        .with_validation_dataset("gs://bucket/validate.jsonl")
+        .with_last_checkpoint_only(false)
+        .with_hyper_parameters(SupervisedHyperParameters {
+            epoch_count: Some(4),
+            learning_rate_multiplier: Some(0.5),
+            adapter_size: Some(AdapterSize::Four),
+        });
+    TuningJob::new("gemini-3.8-flash")
+        .with_supervised_tuning(spec)
+        .with_tuned_model_display_name("reviews")
+        .with_description("Sorts reviews")
+        .with_label("team", "search")
+        .with_service_account("tuner@test-project.iam.gserviceaccount.com")
+        .with_kms_key("projects/p/locations/l/keyRings/r/cryptoKeys/k")
+}
+
+fn finished_job(name: &str, endpoint: &str) -> serde_json::Value {
+    json!({
+        "name": name, "baseModel": "gemini-3.8-flash",
+        "supervisedTuningSpec": {
+            "trainingDatasetUri": "gs://bucket/train.jsonl",
+            "hyperParameters": {"epochCount": "4", "adapterSize": "ADAPTER_SIZE_SIXTY_FOUR"}
+        },
+        "state": "JOB_STATE_SUCCEEDED",
+        "startTime": "2026-12-29T10:05:00Z", "endTime": "2026-12-29T11:00:00Z",
+        "experiment": format!("{PARENT}/metadataStores/default/contexts/tuning-experiment-1"),
+        "tunedModel": {
+            "model": "projects/987654/locations/us-central1/models/77@1",
+            "endpoint": endpoint,
+            "checkpoints": [
+                {"checkpointId": "1", "epoch": "1", "step": "10", "endpoint": "projects/987654/locations/us-central1/endpoints/41"},
+                {"checkpointId": "2", "epoch": "2", "step": "20", "endpoint": endpoint}
+            ]
+        }
+    })
+}
+
+fn preference_spec() -> PreferenceOptimizationSpec {
+    PreferenceOptimizationSpec::new("gs://bucket/pairs.jsonl")
+        .with_validation_dataset("gs://bucket/more.jsonl")
+        .with_last_checkpoint_only(true)
+        .with_hyper_parameters(PreferenceOptimizationHyperParameters {
+            epoch_count: Some(2),
+            beta: Some(0.1),
+            ..PreferenceOptimizationHyperParameters::default()
+        })
+}
+
 #[tokio::test]
 async fn a_supervised_job_leads_to_a_model_that_answers() {
     let mut server = Server::new_async().await;
     let name = format!("{PARENT}/tuningJobs/555");
     let endpoint = "projects/987654/locations/us-central1/endpoints/42";
-    let spec = json!({
-        "trainingDatasetUri": "gs://bucket/train.jsonl",
-        "validationDatasetUri": "gs://bucket/validate.jsonl",
-        "hyperParameters": {"epochCount": 4, "learningRateMultiplier": 0.5, "adapterSize": "ADAPTER_SIZE_FOUR"},
-        "exportLastCheckpointOnly": false
-    });
     let create = post(
         &mut server,
         &format!("/v1/{PARENT}/tuningJobs"),
         json!({
             "baseModel": "gemini-3.8-flash",
-            "supervisedTuningSpec": spec,
+            "supervisedTuningSpec": supervised_spec(),
             "tunedModelDisplayName": "reviews",
             "description": "Sorts reviews",
             "labels": {"team": "search"},
@@ -45,29 +98,7 @@ async fn a_supervised_job_leads_to_a_model_that_answers() {
         }),
     )
     .await;
-    let read = get(
-        &mut server,
-        &format!("/v1/{name}"),
-        &json!({
-            "name": name, "baseModel": "gemini-3.8-flash",
-            "supervisedTuningSpec": {
-                "trainingDatasetUri": "gs://bucket/train.jsonl",
-                "hyperParameters": {"epochCount": "4", "adapterSize": "ADAPTER_SIZE_SIXTY_FOUR"}
-            },
-            "state": "JOB_STATE_SUCCEEDED",
-            "startTime": "2026-12-29T10:05:00Z", "endTime": "2026-12-29T11:00:00Z",
-            "experiment": format!("{PARENT}/metadataStores/default/contexts/tuning-experiment-1"),
-            "tunedModel": {
-                "model": "projects/987654/locations/us-central1/models/77@1",
-                "endpoint": endpoint,
-                "checkpoints": [
-                    {"checkpointId": "1", "epoch": "1", "step": "10", "endpoint": "projects/987654/locations/us-central1/endpoints/41"},
-                    {"checkpointId": "2", "epoch": "2", "step": "20", "endpoint": endpoint}
-                ]
-            }
-        }),
-    )
-    .await;
+    let read = get(&mut server, &format!("/v1/{name}"), &finished_job(&name, endpoint)).await;
     let generate = server
         .mock("POST", format!("/v1/{endpoint}:generateContent").as_str())
         .with_body(json!({"candidates": [{"content": {"role": "model", "parts": [{"text": "Positive"}]}}]}).to_string())
@@ -75,22 +106,7 @@ async fn a_supervised_job_leads_to_a_model_that_answers() {
         .await;
 
     let client = client(&server).await;
-    let spec = SupervisedTuningSpec::new("gs://bucket/train.jsonl")
-        .with_validation_dataset("gs://bucket/validate.jsonl")
-        .with_last_checkpoint_only(false)
-        .with_hyper_parameters(SupervisedHyperParameters {
-            epoch_count: Some(4),
-            learning_rate_multiplier: Some(0.5),
-            adapter_size: Some(AdapterSize::Four),
-        });
-    let request = TuningJob::new("gemini-3.8-flash")
-        .with_supervised_tuning(spec)
-        .with_tuned_model_display_name("reviews")
-        .with_description("Sorts reviews")
-        .with_label("team", "search")
-        .with_service_account("tuner@test-project.iam.gserviceaccount.com")
-        .with_kms_key("projects/p/locations/l/keyRings/r/cryptoKeys/k");
-    let created = client.tuning_jobs().create(&request).await.unwrap();
+    let created = client.tuning_jobs().create(&supervised_job()).await.unwrap();
     assert_eq!(created.state, JobState::Pending);
 
     let done = client.tuning_jobs().get(created.name.as_deref().unwrap()).await.unwrap();
@@ -163,14 +179,7 @@ async fn a_tuned_model_is_tuned_further_where_it_is() {
     )
     .await;
     let client = client(&server).await;
-    let spec = PreferenceOptimizationSpec::new("gs://bucket/pairs.jsonl")
-        .with_validation_dataset("gs://bucket/more.jsonl")
-        .with_last_checkpoint_only(true)
-        .with_hyper_parameters(PreferenceOptimizationHyperParameters {
-            epoch_count: Some(2),
-            beta: Some(0.1),
-            ..PreferenceOptimizationHyperParameters::default()
-        });
+    let spec = preference_spec();
     let job = TuningJob::from_tuned_model(PreTunedModel::new(model).with_checkpoint("2"))
         .with_preference_tuning(spec.clone());
     let failed = client.tuning_jobs().create(&job).await.unwrap();

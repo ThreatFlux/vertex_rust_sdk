@@ -44,6 +44,29 @@ pub struct Citation {
     pub search_result_index: Option<u32>,
 }
 
+impl Citation {
+    fn texts(&self) -> [Option<(&'static str, &String)>; 3] {
+        [
+            self.encrypted_index.as_ref().map(|text| ("encrypted_index", text)),
+            self.cited_text.as_ref().map(|text| ("cited_text", text)),
+            self.source.as_ref().map(|text| ("source", text)),
+        ]
+    }
+
+    fn indices(&self) -> [Option<(&'static str, u32)>; 8] {
+        [
+            self.document_index.map(|index| ("document_index", index)),
+            self.start_char_index.map(|index| ("start_char_index", index)),
+            self.end_char_index.map(|index| ("end_char_index", index)),
+            self.start_page_number.map(|index| ("start_page_number", index)),
+            self.end_page_number.map(|index| ("end_page_number", index)),
+            self.start_block_index.map(|index| ("start_block_index", index)),
+            self.end_block_index.map(|index| ("end_block_index", index)),
+            self.search_result_index.map(|index| ("search_result_index", index)),
+        ]
+    }
+}
+
 // Claude requires `title` and `document_title` when a citation is sent back,
 // also when they are null, and refuses fields of other kinds of citation.
 impl Serialize for Citation {
@@ -63,28 +86,11 @@ impl Serialize for Citation {
         if document || self.document_title.is_some() {
             map.serialize_entry("document_title", &self.document_title)?;
         }
-        for (name, text) in [
-            ("encrypted_index", &self.encrypted_index),
-            ("cited_text", &self.cited_text),
-            ("source", &self.source),
-        ] {
-            if let Some(text) = text {
-                map.serialize_entry(name, text)?;
-            }
+        for (name, text) in self.texts().into_iter().flatten() {
+            map.serialize_entry(name, text)?;
         }
-        for (name, index) in [
-            ("document_index", self.document_index),
-            ("start_char_index", self.start_char_index),
-            ("end_char_index", self.end_char_index),
-            ("start_page_number", self.start_page_number),
-            ("end_page_number", self.end_page_number),
-            ("start_block_index", self.start_block_index),
-            ("end_block_index", self.end_block_index),
-            ("search_result_index", self.search_result_index),
-        ] {
-            if let Some(index) = index {
-                map.serialize_entry(name, &index)?;
-            }
+        for (name, index) in self.indices().into_iter().flatten() {
+            map.serialize_entry(name, &index)?;
         }
         map.end()
     }

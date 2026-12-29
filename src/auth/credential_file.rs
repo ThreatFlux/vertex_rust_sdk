@@ -300,40 +300,15 @@ impl AuthProvider for CredentialFileAuth {
 
 async fn read_source(file: &Value) -> Result<(Source, Option<Impersonation>)> {
     let source = match file["type"].as_str() {
-        Some("authorized_user") => {
-            let grant: RefreshGrant = parse(file)?;
-            require_https(&grant.token_url)?;
-            Source::Refresh { grant, rotated: RwLock::new(None) }
-        }
-        Some("external_account_authorized_user") => {
-            let grant = RefreshGrant { basic_auth: true, ..parse(file)? };
-            require_https(&grant.token_url)?;
-            Source::Refresh { grant, rotated: RwLock::new(None) }
-        }
+        Some("authorized_user") => read_grant(file, false)?,
+        Some("external_account_authorized_user") => read_grant(file, true)?,
         Some("external_account") => {
-            let account: ExternalAccount = parse(file)?;
-            require_https(&account.token_url)?;
-            let source = &account.credential_source;
-            for (unsupported, kind) in [
-                (&source.environment_id, "AWS"),
-                (&source.executable, "executable"),
-                (&source.certificate, "certificate"),
-            ] {
-                ensure!(unsupported.is_none(), "{kind} credential sources are not supported");
-            }
-            if let Some(url) = &source.url {
-                require_private_source(url)?;
-            }
-            ensure!(
-                source.file.is_some() || source.url.is_some(),
-                "Credential source has no file or URL"
-            );
             let impersonation = file
                 .get("service_account_impersonation_url")
                 .is_some_and(|url| !url.is_null())
                 .then(|| parse(file))
                 .transpose()?;
-            return Ok((Source::External(Box::new(account)), impersonation));
+            return Ok((read_federation(file)?, impersonation));
         }
         // Accept any other file that holds a complete key, as before.
         Some(kind) if kind == "service_account" || file.get("private_key").is_some() => {
@@ -344,6 +319,30 @@ async fn read_source(file: &Value) -> Result<(Source, Option<Impersonation>)> {
         None => bail!("Credential file has no type"),
     };
     Ok((source, None))
+}
+
+fn read_grant(file: &Value, basic_auth: bool) -> Result<Source> {
+    let grant = RefreshGrant { basic_auth, ..parse(file)? };
+    require_https(&grant.token_url)?;
+    Ok(Source::Refresh { grant, rotated: RwLock::new(None) })
+}
+
+fn read_federation(file: &Value) -> Result<Source> {
+    let federation: ExternalAccount = parse(file)?;
+    require_https(&federation.token_url)?;
+    let source = &federation.credential_source;
+    for (unsupported, kind) in [
+        (&source.environment_id, "AWS"),
+        (&source.executable, "executable"),
+        (&source.certificate, "certificate"),
+    ] {
+        ensure!(unsupported.is_none(), "{kind} credential sources are not supported");
+    }
+    match &source.url {
+        Some(url) => require_private_source(url)?,
+        None => ensure!(source.file.is_some(), "Credential source has no file or URL"),
+    }
+    Ok(Source::External(Box::new(federation)))
 }
 
 fn parse<T: DeserializeOwned>(file: &Value) -> Result<T> {

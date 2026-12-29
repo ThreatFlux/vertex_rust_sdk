@@ -15,17 +15,21 @@ const PARENT: &str = "projects/test-project/locations/global";
 const MODEL: &str =
     "projects/test-project/locations/global/publishers/google/models/gemini-3.8-flash";
 
-#[tokio::test]
-async fn a_new_cache_is_created_for_its_model_and_read_by_name() {
-    let mut server = Server::new_async().await;
-    let name = format!("{PARENT}/cachedContents/456");
-    let resource = json!({
+fn cache_resource(name: &str) -> serde_json::Value {
+    json!({
         "name": name, "model": MODEL,
         "createTime": "2026-12-29T01:30:47.123456Z",
         "updateTime": "2026-12-29T01:30:47.123456Z",
         "expireTime": "2026-12-29T02:30:47.123456Z",
         "usageMetadata": {"totalTokenCount": 43130}
-    });
+    })
+}
+
+#[tokio::test]
+async fn a_new_cache_is_created_for_its_model_and_read_by_name() {
+    let mut server = Server::new_async().await;
+    let name = format!("{PARENT}/cachedContents/456");
+    let resource = cache_resource(&name);
     let create = post(
         &mut server,
         &format!("/v1/{PARENT}/cachedContents"),

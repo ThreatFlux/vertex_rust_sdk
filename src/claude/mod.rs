@@ -3,6 +3,7 @@
 mod citations;
 mod request_parts;
 pub mod streaming;
+mod tools;
 pub mod types;
 
 pub use citations::Citation;
