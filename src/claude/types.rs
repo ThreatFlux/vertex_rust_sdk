@@ -99,8 +99,11 @@ impl Serialize for ContentBlock {
 impl<'de> Deserialize<'de> for ContentBlock {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let block = Value::deserialize(deserializer)?;
-        // A toolset call only makes sense together with the toolset's name.
-        if block.get("toolset_name").is_some_and(|name| !name.is_null()) {
+        // A toolset call only makes sense together with the toolset's name, and
+        // a call that came from code only together with its caller.
+        if block.get("toolset_name").is_some_and(|name| !name.is_null())
+            || block["caller"]["type"].as_str().is_some_and(|caller| caller != "direct")
+        {
             return Ok(Self::Other(block));
         }
         Self::deserialize(block).map_err(serde::de::Error::custom)
@@ -385,6 +388,9 @@ impl WebSearchTool {
     }
 
     /// Create a web search tool using the 2026-02-09 variant (for 4.6 models).
+    ///
+    /// The documentation of Claude on Vertex AI lists only the variant of
+    /// [`Self::new`].
     #[must_use]
     pub fn new_v2() -> Self {
         Self {
@@ -429,11 +435,14 @@ impl WebSearchTool {
 /// Envelope for request tools passed to the Claude API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum RequestTool {
     /// Custom function defined by the caller.
     Function(Tool),
     /// Managed web search tool.
     WebSearch(WebSearchTool),
+    /// Any other tool, or a tool with more options, as its JSON object.
+    Other(Value),
 }
 
 impl From<Tool> for RequestTool {
@@ -628,13 +637,29 @@ impl ThinkingConfig {
 pub struct CacheControl {
     #[serde(rename = "type")]
     pub cache_type: String,
+    /// How long the cache is kept after its last use: `5m`, which is the
+    /// default, or `1h`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<String>,
+}
+
+impl Default for CacheControl {
+    fn default() -> Self {
+        Self::ephemeral()
+    }
 }
 
 impl CacheControl {
     #[must_use]
     #[allow(clippy::missing_const_for_fn)]
     pub fn ephemeral() -> Self {
-        Self { cache_type: "ephemeral".to_string() }
+        Self { cache_type: "ephemeral".to_string(), ttl: None }
+    }
+
+    /// Keep the cache for an hour. Writing it costs more than the default.
+    #[must_use]
+    pub fn ephemeral_1h() -> Self {
+        Self { ttl: Some("1h".to_string()), ..Self::ephemeral() }
     }
 }
 
@@ -837,6 +862,7 @@ impl MessageRequest {
 
     #[must_use]
     pub fn system(mut self, system: impl Into<String>) -> Self {
+        self.extra_params.remove("system");
         self.system = Some(system.into());
         self
     }
@@ -949,7 +975,9 @@ impl MessageRequest {
         self
     }
 
-    /// Enable citations in responses for document content.
+    /// Enable citations for every document that has no setting of its own.
+    ///
+    /// See [`ContentBlock::with_citations`] to choose for a single document.
     #[must_use]
     pub fn enable_citations(mut self) -> Self {
         self.citations = Some(CitationsConfig::enabled());

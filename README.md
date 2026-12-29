@@ -52,8 +52,10 @@ and known scope boundaries.
   `ModelInfo::retirement_date` gives announced shutdown dates.
 
 <!-- TODO batch/tuning -->
-<!-- TODO claude extras -->
-<!-- TODO publisher config -->
+- Claude: token counting, cache settings for single blocks and tools, citations
+  and options on documents, images in tool results, and the bash, text editor,
+  memory, computer and browser tools.
+- Publisher models: read and set data sharing and logging for a project.
 
 ## Quick start
 
@@ -154,7 +156,8 @@ before deploying to production.
 | Multi-turn chat helpers | `ChatConversation`, `chat_with_context`, `stream_chat` | Implemented |
 | Context caching | `VertexClient::cache` | Implemented |
 | Models and locations | `VertexClient::models` | Implemented; see discovery caveat below |
-| Claude on Vertex | `claude_message`, `claude_stream` | Implemented |
+| Claude on Vertex | `claude_message`, `claude_stream`, `claude_count_tokens` | Implemented |
+| Publisher model configuration | `publisher_model_config`, `set_publisher_model_config` | Data sharing and logging settings of a project |
 | Gemini Live | `VertexClient::connect_live`, `LiveSession` | Bidirectional WebSocket with JSON messages |
 | Interactions (Gemini Omni, Lyria 3) | `create_interaction`, `create_interaction_stream`, `stream_interaction`, `get_interaction`, `cancel_interaction`, `delete_interaction` | JSON requests, with streaming and background results |
 | Managed Gemma | `chat_completions`, `stream_chat_completions` | OpenAI-compatible JSON requests |
@@ -162,7 +165,6 @@ before deploying to production.
 | Command-line applications | `vertex`, `vertex-chat`, `vertex-test` | Optional `cli` feature |
 
 <!-- TODO batch/tuning -->
-<!-- TODO publisher config -->
 
 `ModelsApi::get_gemini_models` returns a built-in snapshot; it is not live
 service discovery. Prefer service-backed listing methods when current project

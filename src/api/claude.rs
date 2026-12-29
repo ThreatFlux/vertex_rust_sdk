@@ -3,12 +3,13 @@ use crate::claude::{
     WebSearchToolType, CLAUDE_LONG_CONTEXT_BETA_TAG, CLAUDE_WEB_SEARCH_BETA_TAG,
     CLAUDE_WEB_SEARCH_V2_BETA_TAG,
 };
-use crate::client::VertexClient;
+use crate::client::{effective_model_name, VertexClient};
 use crate::error::{Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
 use crate::streaming_support::SseStreamState;
 use futures_util::stream::Stream;
 use reqwest::header;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::pin::Pin;
 
@@ -117,7 +118,64 @@ impl VertexClient {
         let state = SseStreamState::new(Box::pin(response.bytes_stream()), ClaudeSseParser::new());
         Ok(state.into_events())
     }
+
+    /// Count the input tokens of a Claude request without running it.
+    ///
+    /// Counts messages, system prompt, tools, thinking and output settings.
+    /// The result is an estimate that can differ slightly from the usage that
+    /// Claude reports.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the model is not a Claude model, the request
+    /// fails, or the reply cannot be read.
+    pub async fn claude_count_tokens(&self, model: &str, request: &MessageRequest) -> Result<u32> {
+        let descriptor = ModelDescriptor::parse(model)?;
+        if descriptor.publisher() != "anthropic" {
+            return Err(VertexError::configuration("Expected a Claude model ID"));
+        }
+        let mut payload = claude_payload(request, false)?;
+        if let Some(fields) = payload.as_object_mut() {
+            fields.retain(|name, _| COUNTED_FIELDS.contains(&name.as_str()));
+            fields.insert("model".to_string(), effective_model_name(&descriptor).into());
+        }
+
+        let counter = ModelDescriptor::new("anthropic", "count-tokens");
+        let context = self.model_request_context(&counter);
+        let path = format!("/v1/{}:rawPredict", context.resource_path);
+        let url = self.build_url_for_endpoint(&context.endpoint, &path);
+        let headers: Vec<_> = beta_header_value(request)
+            .map(|value| (ANTHROPIC_BETA_HEADER.to_string(), value))
+            .into_iter()
+            .collect();
+        let response =
+            self.make_authenticated_request_with_headers(&url, &payload, &headers).await?;
+        let status = response.status();
+        let body = response.text().await?;
+        if !status.is_success() {
+            return Err(VertexError::http(status.as_u16(), body));
+        }
+        Ok(serde_json::from_str::<TokenCount>(&body)?.input_tokens)
+    }
 }
+
+#[derive(Deserialize)]
+struct TokenCount {
+    input_tokens: u32,
+}
+
+/// Request fields that the token counting endpoint takes besides `model`.
+const COUNTED_FIELDS: [&str; 9] = [
+    "anthropic_version",
+    "cache_control",
+    "messages",
+    "output_config",
+    "speed",
+    "system",
+    "thinking",
+    "tool_choice",
+    "tools",
+];
 
 fn claude_payload(request: &MessageRequest, streaming: bool) -> Result<Value> {
     let mut payload = serde_json::to_value(request).map_err(VertexError::Serialization)?;
@@ -125,6 +183,13 @@ fn claude_payload(request: &MessageRequest, streaming: bool) -> Result<Value> {
         .as_object_mut()
         .ok_or_else(|| VertexError::configuration("Claude Messages payload must be an object"))?;
     fields.remove("beta");
+    fields.remove("citations");
+    if let Some(citations) = &request.citations {
+        let setting = json!(citations);
+        if let Some(messages) = fields.get_mut("messages") {
+            set_document_citations(messages, &setting);
+        }
+    }
     if streaming {
         fields.insert("stream".to_string(), Value::Bool(true));
     } else if fields.get("stream") == Some(&Value::Bool(true)) {
@@ -172,6 +237,26 @@ fn claude_payload(request: &MessageRequest, streaming: bool) -> Result<Value> {
     }
 
     Ok(payload)
+}
+
+/// Citations are a setting of each document, also inside tool results.
+fn set_document_citations(value: &mut Value, setting: &Value) {
+    match value {
+        Value::Array(values) => {
+            for value in values {
+                set_document_citations(value, setting);
+            }
+        }
+        Value::Object(block) if block.get("type") == Some(&json!("document")) => {
+            block.entry("citations").or_insert_with(|| setting.clone());
+        }
+        Value::Object(fields) => {
+            if let Some(content) = fields.get_mut("content") {
+                set_document_citations(content, setting);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn parse_claude_response(body: &str) -> Result<MessageResponse> {
@@ -260,7 +345,7 @@ fn web_search_tool_version(request: &MessageRequest) -> Option<WebSearchToolType
     request.tools.as_ref().and_then(|tools| {
         tools.iter().find_map(|tool| match tool {
             RequestTool::WebSearch(ws) => Some(ws.tool_type.clone()),
-            RequestTool::Function(_) => None,
+            RequestTool::Function(_) | RequestTool::Other(_) => None,
         })
     })
 }

@@ -171,7 +171,14 @@ The `Config::new()` helper reads a smaller subset than `Config::from_env()`.
 Use `from_env()` when environment-driven timeout, API-version, and debug
 settings are expected.
 
-<!-- TODO publisher config -->
+## Data sharing and logging for publisher models
+
+Some Claude models refuse requests until the project shares data with
+Anthropic. `VertexClient::publisher_model_config` reads a project's
+configuration of a model, and `set_publisher_model_config` changes it. The
+configuration also controls logging of requests and replies to BigQuery.
+Sharing data sends your prompts and replies to the provider. The SDK never turns
+it on by itself.
 
 ## Explicit configuration
 
@@ -210,8 +217,7 @@ Explicit publisher locations come first, then a primary region of `us` or `eu`,
 then the model's default. Every Claude model defaults to `global`, because
 regional endpoints only serve older Claude models. Gemini generation models from
 Gemini 3 on also default to `global`, including IDs that this release does not
-know. An explicit `us-east5` for Anthropic, which earlier releases inserted by
-default, still means the default. The SDK uses the
+know. A location that you configure always counts. The SDK uses the
 `aiplatform.us.rep.googleapis.com` and `aiplatform.eu.rep.googleapis.com` hosts
 for multi-region requests. Some recognized model IDs also have version rules. Use
 `VertexClient::context_for_model` with a `ModelDescriptor` to inspect the endpoint

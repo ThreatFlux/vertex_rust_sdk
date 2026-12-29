@@ -27,20 +27,20 @@ guide](2.0-migration.md) lists the breaking changes.
 | Built-in tools | `Tool`, `GoogleSearchTool`, `RetrievalTool`, `ComputerUseTool`, `ToolConfig` | `:generateContent` | Google Search, URL context, Google Maps, code execution, computer use, Vertex AI Search, RAG Engine, Web Grounding for Enterprise, Parallel and Exa. `Tool::Other` sends any other tool as JSON |
 | Grounding metadata | `Candidate::grounding_metadata`, `GenerateContentResponse::grounding_metadata` | `:generateContent` | Web, retrieval, Maps and image sources with their segments and scores, read from each candidate. The response also carries the first one |
 | Embeddings | `EmbeddingRequest`, `EmbedContentRequest`, `VertexClient::embed`, `VertexClient::embed_content` | `:predict` or `:embedContent` | Sends the task type. Embedding 2 accepts text and media together. `embed` sends one Embedding 2 request per text instance |
-| Token counting | `count_request_tokens`, `CountTokensRequest`, `count_tokens`, `count_text_tokens`, `compute_tokens` | `:countTokens`, `:computeTokens` | `count_request_tokens` includes the system instruction, tools and generation configuration, but not cached content. `compute_tokens` returns the tokens of a text. No Claude count operation <!-- TODO claude extras --> |
+| Token counting | `count_request_tokens`, `CountTokensRequest`, `count_tokens`, `count_text_tokens`, `compute_tokens` | `:countTokens`, `:computeTokens` | `count_request_tokens` includes the system instruction, tools and generation configuration, but not cached content. `compute_tokens` returns the tokens of a text. `claude_count_tokens` counts Claude requests |
 | Chat helpers | `ChatMessage`, `ChatConversation`, `chat_impl`, `chat_with_context`, `stream_chat` | Generation endpoints | Text conversation helpers. System messages go into the system instruction. The history keeps only text, not thought signatures or other parts; keep your own `Content` list for those |
 | Context caching | `CachedContent`, `CacheApi`, `VertexClient::cache` | `cachedContents` resources | Create, get, list, update and delete. A cache needs a model and is created in the location that serves it. Methods take full names or IDs, and `list_caches_in` lists another location |
 | Model information | `ModelsApi`, `ModelDescriptor`, `ModelInfo` | Publisher model and project location resources | Service listing and lookup with version, launch stage, state and actions, plus built-in tables. A full model path loses its project and location |
-| Claude on Vertex | `claude::MessageRequest`, `claude_message`, `claude_stream` | `:rawPredict` and `:streamRawPredict` | Hosted messages and SSE, including adaptive thinking effort, multi-region endpoints, citations and detailed usage. Unknown blocks and events are kept as JSON <!-- TODO claude extras --> |
+| Claude on Vertex | `claude::MessageRequest`, `claude_message`, `claude_stream` | `:rawPredict` and `:streamRawPredict` | Hosted messages and SSE, including adaptive thinking effort, multi-region endpoints, citations and detailed usage. Unknown blocks and events are kept as JSON. Blocks and tools take cache settings and any other field; `claude_count_tokens` counts a request |
 | Gemini Live | `connect_live`, `LiveSession` | `BidiGenerateContent` WebSocket | Send and receive Vertex Live JSON messages |
 | Interactions | `create_interaction`, `create_interaction_stream`, `stream_interaction`, `get_interaction`, `cancel_interaction`, `delete_interaction` | `interactions` | JSON calls, for example for Gemini Omni and Lyria 3. A broken stream can continue after the last event received |
 | Managed Gemma | `chat_completions`, `stream_chat_completions` | `endpoints/openapi/chat/completions` | Global endpoint with OpenAI-compatible JSON and SSE |
 | Publisher predictions | `predict`, `predict_long_running`, `fetch_predict_operation` | `:predict`, `:predictLongRunning`, `:fetchPredictOperation` | Model-specific JSON for Veo, Lyria 2, and Virtual Try-On |
+| Publisher model configuration | `publisher_model_config`, `set_publisher_model_config` | v1beta1 `:fetchPublisherModelConfig`, `:setPublisherModelConfig` | Data sharing with the provider, request logging, inference event logging and Claude features. A change is sent once |
 | Media request helpers | `media`, inline/file data types | Generation endpoints | MIME classification and typed multimodal request parts |
 | Command-line applications | `vertex`, `vertex-chat`, `vertex-test` | Multiple | Available with the `cli` Cargo feature |
 
 <!-- TODO batch/tuning -->
-<!-- TODO publisher config -->
 
 The implementation lives primarily in [`src/client.rs`](../src/client.rs),
 [`src/api/`](../src/api/), [`src/cache.rs`](../src/cache.rs), and
