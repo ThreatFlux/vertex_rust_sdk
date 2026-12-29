@@ -1,5 +1,6 @@
 use super::*;
 use base64::Engine;
+use serde_json::Value;
 
 #[test]
 fn builds_basic_request() {
