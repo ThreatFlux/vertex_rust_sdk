@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+use super::builtin_tools::{
+    ComputerUseTool, EnterpriseWebSearchTool, ExaAiSearchTool, GoogleMapsTool,
+    ParallelAiSearchTool, RetrievalConfig, RetrievalTool, UrlContextTool,
+};
 use super::code_execution::CodeExecutionTool;
 use super::function_calling::FunctionDeclaration;
 use super::grounding::{GoogleSearchTool, GroundingConfig};
@@ -27,10 +31,19 @@ pub struct FunctionCallingConfig {
 }
 
 /// Tool configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ToolConfig {
-    #[serde(rename = "functionCallingConfig")]
-    pub function_calling_config: FunctionCallingConfig,
+    /// When and which functions to call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub function_calling_config: Option<FunctionCallingConfig>,
+    /// Location and language of the user, for Google Maps and retrieval tools.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retrieval_config: Option<RetrievalConfig>,
+    /// Whether the reply includes the calls and outputs of tools that Google
+    /// runs. Send those parts back on the next turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_server_side_tool_invocations: Option<bool>,
 }
 
 /// Tool specification.
@@ -58,6 +71,40 @@ pub enum Tool {
         #[serde(rename = "googleSearchRetrieval")]
         google_search_retrieval: GroundingConfig,
     },
+    /// Read web pages that the prompt names.
+    UrlContext {
+        #[serde(rename = "urlContext")]
+        url_context: UrlContextTool,
+    },
+    /// Google Maps.
+    GoogleMaps {
+        #[serde(rename = "googleMaps")]
+        google_maps: GoogleMapsTool,
+    },
+    /// Operate a browser, phone, or desktop.
+    ComputerUse {
+        #[serde(rename = "computerUse")]
+        computer_use: ComputerUseTool,
+    },
+    /// Search your own data with Vertex AI Search or RAG Engine.
+    Retrieval { retrieval: RetrievalTool },
+    /// Web Grounding for Enterprise.
+    EnterpriseWebSearch {
+        #[serde(rename = "enterpriseWebSearch")]
+        enterprise_web_search: EnterpriseWebSearchTool,
+    },
+    /// Parallel web search.
+    ParallelAiSearch {
+        #[serde(rename = "parallelAiSearch")]
+        parallel_ai_search: ParallelAiSearchTool,
+    },
+    /// Exa web search.
+    ExaAiSearch {
+        #[serde(rename = "exaAiSearch")]
+        exa_ai_search: ExaAiSearchTool,
+    },
+    /// Any other tool, sent as this JSON object.
+    Other(serde_json::Value),
 }
 
 impl FunctionCallingConfig {
@@ -102,31 +149,50 @@ impl ToolConfig {
     /// Create tool config with AUTO mode.
     #[must_use]
     pub const fn auto() -> Self {
-        Self { function_calling_config: FunctionCallingConfig::auto() }
+        Self::with_config(FunctionCallingConfig::auto())
     }
 
     /// Create tool config with ANY mode (force function calling).
     #[must_use]
     pub const fn any() -> Self {
-        Self { function_calling_config: FunctionCallingConfig::any() }
+        Self::with_config(FunctionCallingConfig::any())
     }
 
     /// Create tool config with NONE mode (disable function calling).
     #[must_use]
     pub const fn none() -> Self {
-        Self { function_calling_config: FunctionCallingConfig::none() }
+        Self::with_config(FunctionCallingConfig::none())
     }
 
     /// Create tool config with VALIDATED mode.
     #[must_use]
     pub const fn validated() -> Self {
-        Self { function_calling_config: FunctionCallingConfig::validated() }
+        Self::with_config(FunctionCallingConfig::validated())
     }
 
     /// Create tool config with custom function calling config.
     #[must_use]
     pub const fn with_config(config: FunctionCallingConfig) -> Self {
-        Self { function_calling_config: config }
+        Self {
+            function_calling_config: Some(config),
+            retrieval_config: None,
+            include_server_side_tool_invocations: None,
+        }
+    }
+
+    /// Set the location and language of the user.
+    #[must_use]
+    pub fn with_retrieval_config(mut self, retrieval_config: RetrievalConfig) -> Self {
+        self.retrieval_config = Some(retrieval_config);
+        self
+    }
+
+    /// Choose whether the reply includes the calls and outputs of tools that
+    /// Google runs.
+    #[must_use]
+    pub const fn with_server_side_tool_invocations(mut self, include: bool) -> Self {
+        self.include_server_side_tool_invocations = Some(include);
+        self
     }
 }
 
@@ -166,5 +232,35 @@ impl Tool {
     )]
     pub fn google_search_with_config(_config: GroundingConfig) -> Self {
         Self::google_search()
+    }
+
+    /// Let the model read web pages that the prompt names.
+    #[must_use]
+    pub const fn url_context() -> Self {
+        Self::UrlContext { url_context: UrlContextTool {} }
+    }
+
+    /// Ground answers in Google Maps.
+    #[must_use]
+    pub fn google_maps() -> Self {
+        Self::GoogleMaps { google_maps: GoogleMapsTool::default() }
+    }
+
+    /// Let the model operate a computer.
+    #[must_use]
+    pub const fn computer_use(computer_use: ComputerUseTool) -> Self {
+        Self::ComputerUse { computer_use }
+    }
+
+    /// Ground answers in your own data.
+    #[must_use]
+    pub const fn retrieval(retrieval: RetrievalTool) -> Self {
+        Self::Retrieval { retrieval }
+    }
+
+    /// Search the web with Web Grounding for Enterprise.
+    #[must_use]
+    pub fn enterprise_web_search() -> Self {
+        Self::EnterpriseWebSearch { enterprise_web_search: EnterpriseWebSearchTool::default() }
     }
 }

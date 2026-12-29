@@ -1,3 +1,4 @@
+mod builtin_tools;
 mod code_execution;
 mod config;
 mod content;
@@ -8,6 +9,12 @@ mod safety;
 mod tools;
 mod usage;
 
+pub use builtin_tools::{
+    ComputerUseTool, DataStoreSpec, EnterpriseWebSearchTool, ExaAiSearchTool,
+    GoogleMapsGroundingTypes, GoogleMapsTool, LatLng, ParallelAiSearchTool, RagResource,
+    RagRetrievalConfig, RagRetrievalFilter, RetrievalConfig, RetrievalTool, UrlContextTool,
+    VertexAiSearch, VertexRagStore,
+};
 pub use code_execution::{
     CodeExecutionResult, CodeExecutionTool, ExecutableCode, Language, Outcome,
 };

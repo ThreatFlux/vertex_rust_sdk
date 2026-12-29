@@ -96,6 +96,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   longer lost.
 - A chunk that cannot be parsed is no longer written to the log in full.
 
+### New Gemini request features
+
+- Add the URL context, Google Maps, computer use, Vertex AI Search, RAG Engine,
+  Web Grounding for Enterprise, Parallel and Exa tools. `Tool::Other` sends any
+  other tool as JSON.
+- `ToolConfig` sets the user's location and language, and asks for the calls and
+  outputs of tools that Google runs.
+- **Breaking:** `ToolConfig::function_calling_config` is optional. Wrap it in
+  `Some`, or use `ToolConfig::with_config`.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's

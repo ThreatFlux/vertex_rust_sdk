@@ -411,3 +411,84 @@ fn one_unknown_part_does_not_fail_a_reply() {
     // The parts can be sent back as they came.
     assert_eq!(serde_json::to_value(&content.parts).unwrap(), parts);
 }
+
+#[test]
+fn built_in_tools_serialize_as_documented() {
+    let store = "projects/p/locations/global/collections/default_collection/dataStores/d";
+    let corpus = "projects/p/locations/us-central1/ragCorpora/1";
+    let mut rag = RetrievalTool::rag_corpus(corpus);
+    rag.vertex_rag_store.as_mut().unwrap().rag_retrieval_config = Some(RagRetrievalConfig {
+        top_k: Some(3),
+        filter: Some(RagRetrievalFilter {
+            vector_distance_threshold: Some(0.5),
+            ..Default::default()
+        }),
+        ranking: None,
+    });
+    let tools = vec![
+        Tool::url_context(),
+        Tool::google_maps(),
+        Tool::computer_use(ComputerUseTool {
+            excluded_predefined_functions: vec!["drag_and_drop".into()],
+            ..ComputerUseTool::browser()
+        }),
+        Tool::retrieval(RetrievalTool::data_store(store)),
+        Tool::retrieval(rag),
+        Tool::enterprise_web_search(),
+        Tool::ParallelAiSearch {
+            parallel_ai_search: ParallelAiSearchTool {
+                enable_zero_data_retention: Some(true),
+                ..Default::default()
+            },
+        },
+        Tool::ExaAiSearch {
+            exa_ai_search: ExaAiSearchTool { api_key: "exa-key".into(), ..Default::default() },
+        },
+        Tool::Other(serde_json::json!({"brandNew": {}})),
+    ];
+    assert!(!format!("{tools:?}").contains("exa-key"));
+
+    let expected = serde_json::json!([
+        {"urlContext": {}},
+        {"googleMaps": {}},
+        {"computerUse": {
+            "environment": "ENVIRONMENT_BROWSER",
+            "excludedPredefinedFunctions": ["drag_and_drop"]
+        }},
+        {"retrieval": {"vertexAiSearch": {"datastore": store}}},
+        {"retrieval": {"vertexRagStore": {
+            "ragResources": [{"ragCorpus": corpus}],
+            "ragRetrievalConfig": {"topK": 3, "filter": {"vectorDistanceThreshold": 0.5}}
+        }}},
+        {"enterpriseWebSearch": {}},
+        {"parallelAiSearch": {"enableZeroDataRetention": true}},
+        {"exaAiSearch": {"apiKey": "exa-key"}},
+        {"brandNew": {}}
+    ]);
+    assert_eq!(serde_json::to_value(&tools).unwrap(), expected);
+    let read: Vec<Tool> = serde_json::from_value(expected.clone()).unwrap();
+    assert!(matches!(read[4], Tool::Retrieval { .. }));
+    assert_eq!(serde_json::to_value(read).unwrap(), expected);
+}
+
+#[test]
+fn tool_config_works_without_function_calling() {
+    let config = ToolConfig::default()
+        .with_retrieval_config(RetrievalConfig {
+            lat_lng: Some(LatLng { latitude: 42.5, longitude: -83.75 }),
+            language_code: Some("en-US".into()),
+        })
+        .with_server_side_tool_invocations(true);
+    assert_eq!(
+        serde_json::to_value(config).unwrap(),
+        serde_json::json!({
+            "retrievalConfig": {
+                "latLng": {"latitude": 42.5, "longitude": -83.75}, "languageCode": "en-US"},
+            "includeServerSideToolInvocations": true
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(ToolConfig::any()).unwrap(),
+        serde_json::json!({"functionCallingConfig": {"mode": "ANY"}})
+    );
+}
