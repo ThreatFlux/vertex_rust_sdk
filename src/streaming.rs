@@ -2,9 +2,12 @@
 
 use crate::error::{ApiError, Result, VertexError};
 use crate::models::{GenerateContentSegment, StreamingResponse};
-use crate::streaming_support::SsePayloadParser;
+use crate::streaming_support::{SsePayloadParser, SseStreamState};
+use futures_util::future;
 use futures_util::stream::{Stream, StreamExt};
+use reqwest::Response;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -38,7 +41,8 @@ impl SseParser {
         Self::parse_response(text)
     }
 
-    fn parse_response<T: DeserializeOwned>(text: &str) -> Result<Option<T>> {
+    /// The `data` lines of an event, joined.
+    fn data(text: &str) -> String {
         let mut data_payload = String::new();
 
         // Process each line in the chunk and gather data payload
@@ -64,7 +68,11 @@ impl SseParser {
                 data_payload.push_str(data);
             }
         }
+        data_payload
+    }
 
+    fn parse_response<T: DeserializeOwned>(text: &str) -> Result<Option<T>> {
+        let data_payload = Self::data(text);
         if data_payload.is_empty() {
             return Ok(None);
         }
@@ -87,6 +95,28 @@ impl SseParser {
             }
         }
     }
+}
+
+/// Reads events as plain JSON, and the `[DONE]` marker as `None`.
+struct JsonSseParser;
+
+impl SsePayloadParser<Option<Value>> for JsonSseParser {
+    fn parse(&self, payload: &str) -> Result<Option<Option<Value>>> {
+        match SseParser::data(payload).trim() {
+            "" => Ok(None),
+            "[DONE]" => Ok(Some(None)),
+            data => Ok(Some(serde_json::from_str(data)?)),
+        }
+    }
+}
+
+/// The events of a reply as JSON, up to the `[DONE]` marker.
+pub(crate) fn json_events(response: Response) -> Pin<Box<dyn Stream<Item = Result<Value>> + Send>> {
+    let events = SseStreamState::new(Box::pin(response.bytes_stream()), JsonSseParser)
+        .into_events()
+        .take_while(|event| future::ready(!matches!(event, Ok(None))))
+        .filter_map(|event| future::ready(event.transpose()));
+    Box::pin(events)
 }
 
 pub(crate) struct SegmentSseParser;

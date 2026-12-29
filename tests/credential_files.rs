@@ -262,38 +262,49 @@ async fn a_new_refresh_token_survives_a_caller_that_stops_waiting() {
     second.assert_async().await;
 }
 
+fn external(url: &str, source: &Value) -> Value {
+    json!({
+        "type": "external_account",
+        "audience": "audience",
+        "subject_token_type": "urn:ietf:params:aws:token-type:aws4_request",
+        "token_url": url,
+        "credential_source": source,
+    })
+}
+
 #[tokio::test]
-async fn unsupported_files_say_why() {
-    let external = |url: &str, source: Value| {
-        json!({
-            "type": "external_account",
-            "audience": "audience",
-            "subject_token_type": "urn:ietf:params:aws:token-type:aws4_request",
-            "token_url": url,
-            "credential_source": source,
-        })
-    };
+async fn files_that_would_send_credentials_astray_are_refused() {
     let sts = "https://sts.googleapis.com/v1/token";
     for (file, reason) in [
-        (external(sts, json!({"environment_id": "aws1"})), "AWS credential sources"),
-        (external(sts, json!({"executable": {"command": "get"}})), "executable credential"),
-        (external(sts, json!({})), "no file or URL"),
-        (
-            external(
-                sts,
-                json!({"url": "http://id.example.com/token", "headers": {"Authorization": "x"}}),
-            ),
-            "HTTPS",
-        ),
-        (external(sts, json!({"file": "/t", "format": {"type": "json"}})), "subject_token_field"),
-        (external(sts, json!({"file": "/t", "format": {"type": "JSON"}})), "format JSON is not"),
+        (external(sts, &json!({"file": "/t", "format": {"type": "json"}})), "subject_token_field"),
+        (external(sts, &json!({"file": "/t", "format": {"type": "JSON"}})), "format JSON is not"),
         (json!({"type": "authorized_user", "universe_domain": "example.com"}), "for example.com"),
         (
             json!({"type": "impersonated_service_account",
                    "source_credentials": {"universe_domain": "example.com"}}),
             "for example.com",
         ),
-        (external("http://sts.example.com/token", json!({"file": "/token"})), "HTTPS"),
+    ] {
+        let error = load(&file).await.err().expect("the file is not usable");
+        assert!(format!("{error:#}").contains(reason), "{error:#}");
+    }
+}
+
+#[tokio::test]
+async fn unsupported_files_say_why() {
+    let sts = "https://sts.googleapis.com/v1/token";
+    for (file, reason) in [
+        (external(sts, &json!({"environment_id": "aws1"})), "AWS credential sources"),
+        (external(sts, &json!({"executable": {"command": "get"}})), "executable credential"),
+        (external(sts, &json!({})), "no file or URL"),
+        (
+            external(
+                sts,
+                &json!({"url": "http://id.example.com/token", "headers": {"Authorization": "x"}}),
+            ),
+            "HTTPS",
+        ),
+        (external("http://sts.example.com/token", &json!({"file": "/token"})), "HTTPS"),
         (json!({"type": "gdch_service_account"}), "gdch_service_account is not supported"),
         (
             json!({"type": "test_service_account", "project_id": "p", "private_key_id": "k",
@@ -314,7 +325,7 @@ async fn unsupported_files_say_why() {
         "headers": {"Metadata": "True"},
         "format": {"type": "json", "subject_token_field_name": "access_token"},
     });
-    assert!(load(&external(sts, azure)).await.is_ok());
+    assert!(load(&external(sts, &azure)).await.is_ok());
 
     let missing = CredentialFileAuth::from_file("/nonexistent/key.json").await.err().unwrap();
     assert!(format!("{missing:#}").contains("/nonexistent/key.json"));

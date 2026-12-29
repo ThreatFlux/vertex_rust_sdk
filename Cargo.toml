@@ -46,7 +46,6 @@ dotenvy = "0.15.7"
 config = "0.15.27"
 url = "2.5.9"
 http = "1.6.0"
-eventsource-stream = "0.2.3"
 mime = "0.3.18"
 # CLI (optional, for bin targets)
 clap = { version = "4.6.10", features = ["derive"], optional = true }

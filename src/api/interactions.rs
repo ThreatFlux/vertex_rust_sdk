@@ -2,14 +2,14 @@
 
 use std::pin::Pin;
 
-use eventsource_stream::Eventsource;
-use futures_util::{future, Stream, StreamExt};
+use futures_util::Stream;
 use reqwest::{Response, Url};
 use serde_json::{json, Value};
 
 use crate::client::{is_multi_region, VertexClient};
 use crate::error::{ApiError, Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
+use crate::streaming::json_events;
 
 /// Events of an interaction, as JSON.
 pub type InteractionStream = Pin<Box<dyn Stream<Item = Result<Value>> + Send>>;
@@ -183,19 +183,7 @@ impl VertexClient {
 }
 
 async fn interaction_events(response: Response) -> Result<InteractionStream> {
-    let events = check_interaction(response)
-        .await?
-        .bytes_stream()
-        .eventsource()
-        .take_while(|event| {
-            future::ready(!matches!(event, Ok(event) if event.data.trim() == "[DONE]"))
-        })
-        .filter(|event| future::ready(!matches!(event, Ok(event) if event.data.trim().is_empty())))
-        .map(|event| {
-            let event = event.map_err(|err| VertexError::streaming(err.to_string()))?;
-            Ok(serde_json::from_str(&event.data)?)
-        });
-    Ok(Box::pin(events))
+    check_interaction(response).await.map(json_events)
 }
 
 async fn decode_interaction(response: Response) -> Result<Value> {

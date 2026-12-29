@@ -136,6 +136,9 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - Characters that a network chunk splits are no longer garbled.
 - Events that follow a comment or an empty event at the end of a stream are no
   longer lost.
+- A stream that starts with a byte order mark no longer panics in Interactions and
+  chat completions. All streams use the SDK's own reader, and
+  `eventsource-stream` is gone (RUSTSEC-2026-0733).
 - A chunk that cannot be parsed is no longer written to the log in full.
 - An error that Vertex sends inside a Gemini stream keeps its status and message.
 

@@ -840,6 +840,37 @@ mod tests {
         reset_env();
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    #[allow(clippy::significant_drop_tightening)]
+    async fn empty_variables_count_as_unset() {
+        let _guard = ENV_LOCK.lock().await;
+        reset_env();
+        let mut server = mockito::Server::new_async().await;
+        let reply = r#"{"access_token":"file-token","token_type":"Bearer","expires_in":60}"#;
+        let refresh = server.mock("POST", "/token").with_body(reply).create_async().await;
+        let home = tempfile::tempdir().unwrap();
+        let directory = home.path().join(".config/gcloud");
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = serde_json::json!({
+            "type": "authorized_user", "client_id": "id", "client_secret": "secret",
+            "refresh_token": "refresh", "quota_project_id": "",
+            "token_uri": format!("{}/token", server.url()),
+        });
+        let path = directory.join("application_default_credentials.json");
+        std::fs::write(path, file.to_string()).unwrap();
+        env::set_var("CLOUDSDK_CONFIG", "");
+        env::set_var("GOOGLE_ACCESS_TOKEN", "");
+        let previous = env::var_os("HOME").unwrap_or_default();
+        env::set_var("HOME", home.path());
+        let adc = ApplicationDefaultCredentials::new().await.unwrap();
+        env::set_var("HOME", previous);
+        assert_eq!(adc.get_token().await.unwrap(), "file-token");
+        assert_eq!(adc.quota_project().await, None);
+        refresh.assert_async().await;
+        reset_env();
+    }
+
     #[tokio::test]
     #[allow(clippy::significant_drop_tightening)]
     async fn adc_uses_the_file_that_gcloud_wrote() {
@@ -869,28 +900,12 @@ mod tests {
         assert!(tokens.iter().all(|token| token.as_ref().unwrap() == "file-token"));
         assert_eq!(adc.quota_project().await.as_deref(), Some("billing-project"));
 
-        // Empty variables count as unset.
-        let home = directory.path().join("home");
-        std::fs::create_dir_all(home.join(".config/gcloud")).unwrap();
-        let name = "application_default_credentials.json";
-        std::fs::copy(directory.path().join(name), home.join(".config/gcloud").join(name)).unwrap();
-        env::set_var("CLOUDSDK_CONFIG", "");
-        env::set_var("GOOGLE_ACCESS_TOKEN", "");
-        if cfg!(unix) {
-            let previous = env::var_os("HOME").unwrap_or_default();
-            env::set_var("HOME", &home);
-            let adc = ApplicationDefaultCredentials::new().await.unwrap();
-            env::set_var("HOME", previous);
-            assert_eq!(adc.get_token().await.unwrap(), "file-token");
-        }
-        env::set_var("CLOUDSDK_CONFIG", directory.path());
-
         // A token from the environment does not belong to the file's project.
         env::set_var("GOOGLE_ACCESS_TOKEN", "env-token");
         let adc = from_env().await.unwrap();
         assert_eq!(adc.get_token().await.unwrap(), "env-token");
         assert_eq!(adc.quota_project().await, None);
-        refresh.expect(if cfg!(unix) { 2 } else { 1 }).assert_async().await;
+        refresh.assert_async().await;
 
         // Another source could belong to another account.
         env::remove_var("GOOGLE_ACCESS_TOKEN");

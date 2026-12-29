@@ -21,6 +21,8 @@ pub struct SseStreamState<P, T> {
     pub finished: bool,
     /// Bytes of a character whose end has not arrived yet.
     incomplete: Vec<u8>,
+    /// Whether text has arrived, which can start with a byte order mark.
+    started: bool,
     _marker: std::marker::PhantomData<T>,
 }
 
@@ -35,6 +37,7 @@ impl<P, T> SseStreamState<P, T> {
             parser,
             finished: false,
             incomplete: Vec::new(),
+            started: false,
             _marker: std::marker::PhantomData,
         }
     }
@@ -122,6 +125,12 @@ impl<P, T> SseStreamState<P, T> {
             }
         }
         self.incomplete = bytes.to_vec();
+        if !self.started && !self.buffer.is_empty() {
+            self.started = true;
+            if self.buffer.starts_with('\u{feff}') {
+                self.buffer.remove(0);
+            }
+        }
     }
 
     fn next_event(buffer: &mut String, finished: bool) -> Option<String> {
@@ -224,6 +233,12 @@ mod tests {
             assert_eq!(collect(vec![first, second]).await, ["data: Grüße 🦀"]);
         }
         assert_eq!(collect(vec![b"a\xffb\n\n", b"c\xf0\x9f"]).await, ["a\u{fffd}b", "c\u{fffd}"]);
+    }
+
+    #[tokio::test]
+    async fn a_byte_order_mark_does_not_hide_the_first_event() {
+        let chunks: Vec<&[u8]> = vec![b"\xef", b"\xbb\xbf", b"data: 1\n\n", b"\xef\xbb\xbf2"];
+        assert_eq!(collect(chunks).await, ["data: 1", "\u{feff}2"]);
     }
 
     #[tokio::test]

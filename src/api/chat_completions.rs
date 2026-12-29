@@ -1,11 +1,11 @@
 //! OpenAI-compatible chat completions for managed Vertex models.
 
-use eventsource_stream::Eventsource;
-use futures_util::{future, Stream, StreamExt};
+use futures_util::Stream;
 use reqwest::Response;
 use serde_json::Value;
 use std::pin::Pin;
 
+use crate::streaming::json_events;
 use crate::{Result, VertexClient, VertexError};
 
 impl VertexClient {
@@ -43,17 +43,7 @@ impl VertexClient {
             .ok_or_else(|| VertexError::configuration("Expected a Chat Completions JSON object"))?
             .insert("stream".to_string(), Value::Bool(true));
         let response = self.post_chat_completions(&request).await?;
-        let stream = response
-            .bytes_stream()
-            .eventsource()
-            .take_while(|event| {
-                future::ready(!matches!(event, Ok(event) if event.data.trim() == "[DONE]"))
-            })
-            .map(|event| {
-                let event = event.map_err(|err| VertexError::streaming(err.to_string()))?;
-                Ok(serde_json::from_str(&event.data)?)
-            });
-        Ok(Box::pin(stream))
+        Ok(json_events(response))
     }
 
     async fn post_chat_completions(&self, request: &Value) -> Result<Response> {
