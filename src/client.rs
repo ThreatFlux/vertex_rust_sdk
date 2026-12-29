@@ -136,8 +136,6 @@ impl VertexClient {
     ) -> HashMap<String, String> {
         if let Some(env_override) = Config::anthropic_location_override() {
             overrides.insert("anthropic".to_string(), env_override);
-        } else if overrides.get("anthropic").is_none_or(|value| value.trim().is_empty()) {
-            overrides.insert("anthropic".to_string(), DEFAULT_ANTHROPIC_LOCATION.to_string());
         }
 
         overrides
@@ -180,23 +178,24 @@ impl VertexClient {
     }
 
     fn location_for_model(&self, publisher: &str, model: &str) -> String {
-        let publisher_location = self.publisher_locations.get(publisher);
-        if let Some(location) = publisher_location.filter(|location| {
-            !location.is_empty()
-                && (publisher != "anthropic"
-                    || !location.eq_ignore_ascii_case(DEFAULT_ANTHROPIC_LOCATION))
-        }) {
+        // Older configurations carry the SDK's former Anthropic default, which
+        // does not serve current Claude models.
+        let publisher_location =
+            self.publisher_locations.get(publisher).map(|location| location.trim()).filter(
+                |location| {
+                    !location.is_empty()
+                        && (publisher != "anthropic"
+                            || !location.eq_ignore_ascii_case(FORMER_ANTHROPIC_LOCATION))
+                },
+            );
+        if let Some(location) = publisher_location {
             return location.to_ascii_lowercase();
         }
         if is_multi_region(&self.location) {
             return self.location.to_ascii_lowercase();
         }
 
-        if let Some(location) = model_location_override(publisher, model) {
-            return location.to_string();
-        }
-
-        publisher_location.cloned().unwrap_or_else(|| self.location.clone())
+        default_model_location(publisher, model).unwrap_or(&self.location).to_string()
     }
 
     pub(crate) fn endpoint_for_location(&self, location: &str) -> String {
@@ -555,9 +554,9 @@ pub(crate) fn with_page_query(
     Ok(url.into())
 }
 
-fn model_location_override(publisher: &str, model: &str) -> Option<&'static str> {
+fn default_model_location(publisher: &str, model: &str) -> Option<&'static str> {
     match publisher.to_ascii_lowercase().as_str() {
-        "anthropic" => anthropic_global_model(model).then_some("global"),
+        "anthropic" => Some(DEFAULT_ANTHROPIC_LOCATION),
         "google" => gemini_default_location(model),
         _ => None,
     }
@@ -603,69 +602,11 @@ fn anthropic_model_version(model: &str) -> Option<&'static str> {
     }
 }
 
+/// Anthropic location that the SDK inserted by default before 2.0.
+const FORMER_ANTHROPIC_LOCATION: &str = "us-east5";
+
 const fn is_multi_region(location: &str) -> bool {
     location.eq_ignore_ascii_case("us") || location.eq_ignore_ascii_case("eu")
-}
-
-fn anthropic_global_model(model_name: &str) -> bool {
-    matches!(
-        normalize_model_key(model_name).as_str(),
-        // 4.5 family
-        "claude-haiku-4-5"
-            | "claude-haiku-45"
-            | "haiku-4-5"
-            | "haiku-45"
-            | "claude-sonnet-4-5"
-            | "claude-sonnet-45"
-            | "sonnet-4-5"
-            | "sonnet-45"
-            | "claude-opus-4-5"
-            | "claude-opus-45"
-            | "opus-4-5"
-            | "opus-45"
-            // 4.6 family
-            | "claude-opus-4-6"
-            | "claude-opus-46"
-            | "opus-4-6"
-            | "opus-46"
-            | "claude-sonnet-4-6"
-            | "claude-sonnet-46"
-            | "sonnet-4-6"
-            | "sonnet-46"
-            // 4.7 / 4.8 family
-            | "claude-opus-4-7"
-            | "claude-opus-47"
-            | "opus-4-7"
-            | "opus-47"
-            | "claude-opus-4-8"
-            | "claude-opus-48"
-            | "opus-4-8"
-            | "opus-48"
-            // 5 family
-            | "claude-sonnet-5"
-            | "sonnet-5"
-            | "claude-fable-5"
-            | "fable-5"
-            | "claude-opus-5"
-            | "opus-5"
-            | "claude-sonnet-5-5"
-            | "claude-opus-5-5"
-            | "claude-haiku-5-5"
-            | "claude-fable-5-1"
-            | "claude-fable-5-2"
-            | "claude-mythos-5"
-            | "claude-mythos-5-1"
-            | "claude-mythos-5-2"
-            // 4.1 / 4.0 family
-            | "claude-opus-4-1"
-            | "claude-opus-41"
-            | "opus-4-1"
-            | "opus-41"
-            | "claude-sonnet-4"
-            | "sonnet-4"
-            | "claude-opus-4"
-            | "opus-4"
-    )
 }
 
 fn normalize_model_key(model_name: &str) -> String {
@@ -761,16 +702,6 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_global_model_detects_4_5_variants() {
-        assert!(anthropic_global_model("claude-haiku-4-5@20251001"));
-        assert!(anthropic_global_model("haiku-4.5"));
-        assert!(anthropic_global_model(" HAIKU-45 "));
-        assert!(anthropic_global_model("claude-sonnet-4-5"));
-        assert!(anthropic_global_model("sonnet-4.5"));
-        assert!(anthropic_global_model(" CLAUDE-SONNET-45 "));
-    }
-
-    #[test]
     fn anthropic_version_override_adds_release_tag() {
         let descriptor =
             ModelDescriptor::parse("publishers/anthropic/models/claude-sonnet-4-5").unwrap();
@@ -837,14 +768,6 @@ mod tests {
         assert_eq!(effective_model_name(&o4), "claude-opus-4@20250514");
     }
 
-    #[test]
-    fn claude_46_models_use_global_location() {
-        assert!(anthropic_global_model("claude-opus-4-6"));
-        assert!(anthropic_global_model("opus-4.6"));
-        assert!(anthropic_global_model("claude-sonnet-4-6"));
-        assert!(anthropic_global_model("sonnet-4.6"));
-    }
-
     #[tokio::test]
     async fn latest_claude_models_and_short_aliases_use_global_location() {
         let client = build_test_client().await;
@@ -861,6 +784,9 @@ mod tests {
             ("haiku-55", "claude-haiku-5-5"),
             ("fable-5.2", "claude-fable-5-2"),
             ("mythos-5.2", "claude-mythos-5-2"),
+            ("opus-5.6", "claude-opus-5-6"),
+            ("claude-sonnet-5-6", "claude-sonnet-5-6"),
+            ("claude-opus-9", "claude-opus-9"),
         ] {
             let descriptor = ModelDescriptor::parse(model).unwrap();
             let context = client.model_request_context(&descriptor);
@@ -873,6 +799,39 @@ mod tests {
                 )
             );
             assert!(!context.relative_path.contains('@'));
+        }
+    }
+
+    #[tokio::test]
+    async fn explicit_claude_locations_win() {
+        for (location, expected) in [("us", "us"), ("europe-west1", "europe-west1"), ("", "global")]
+        {
+            let mut config = Config { project_id: "test-project".into(), ..Config::default() };
+            config.publisher_locations.insert("anthropic".into(), location.into());
+            let client =
+                VertexClient::with_config_and_auth_provider(config, Box::new(TestAuthProvider))
+                    .await
+                    .unwrap();
+            let descriptor = ModelDescriptor::parse("claude-sonnet-4-6").unwrap();
+            let context = client.model_request_context(&descriptor);
+            assert_eq!(context.resource_path.split('/').nth(3), Some(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn gemini_models_missing_from_the_catalog_use_global_location() {
+        let client = build_test_client().await;
+        for (model, location) in [
+            ("gemini-4-hydrogen", "global"),
+            ("gemini-5-anything", "global"),
+            ("gemini-argon-next", "global"),
+            ("gemini-9-live", "us-central1"),
+            ("gemini-embedding-9", "us-central1"),
+            ("gemini-2.5-pro-tts", "us-central1"),
+            ("my-tuned-model", "us-central1"),
+        ] {
+            let context = client.model_request_context(&ModelDescriptor::parse(model).unwrap());
+            assert_eq!(context.resource_path.split('/').nth(3), Some(location), "{model}");
         }
     }
 
@@ -900,13 +859,6 @@ mod tests {
                 format!("projects/test-project/locations/eu/publishers/{publisher}/models/{id}")
             );
         }
-    }
-
-    #[test]
-    fn claude_41_and_4_models_use_global_location() {
-        assert!(anthropic_global_model("claude-opus-4-1"));
-        assert!(anthropic_global_model("claude-sonnet-4"));
-        assert!(anthropic_global_model("claude-opus-4"));
     }
 
     #[test]

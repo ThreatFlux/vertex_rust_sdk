@@ -41,6 +41,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `GroundingChunk` and `GroundingSupport` have new fields and implement
   `Default`.
 
+### Model routing and catalog
+
+- **Breaking:** Claude models use the `global` location unless you configure
+  another one. `DEFAULT_ANTHROPIC_LOCATION` changes from `us-east5` to `global`,
+  and `Config` no longer inserts it into `publisher_locations`. Before, a Claude
+  model that the SDK did not know went to a region that does not serve it.
+- Send Gemini generation models that the SDK does not know to `global`, except
+  Gemini 2.5 and older, live and embedding models.
+- Add Gemini 4 Hydrogen and Neon, Gemini Helium, Gemini Nano Banana 3, Gemini
+  Decision 2, Gemini Robotics ER 2 Streaming, Claude Opus 5.6 and Claude Sonnet
+  5.6 to the model catalog.
+- `ModelInfo::retirement_date` returns the announced shutdown date.
+- Leave the default sampling options out for Gemini 3.5 Flash-Lite, Gemini
+  Helium and Gemini Nano Banana 3, which refuse or ignore them.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's

@@ -155,12 +155,15 @@ and Anthropic publisher location after a file is loaded.
 
 The primary region is used for model requests unless a publisher-specific or
 model-specific rule applies. `publisher_locations` can map publisher names to
-other locations. The SDK inserts an Anthropic default and supports the two
-Anthropic environment overrides above.
+other locations, and the two Anthropic environment overrides above set the one
+for Claude.
 
-Explicit publisher locations and the `us` and `eu` multi-regions take precedence
-over model defaults. An explicit `us-east5` for Anthropic uses the same routing
-as the built-in Anthropic default. The SDK uses the `aiplatform.us.rep.googleapis.com`
+Explicit publisher locations come first, then a primary region of `us` or `eu`,
+then the model's default. Every Claude model defaults to `global`, because
+regional endpoints only serve older Claude models. Gemini generation models from
+Gemini 3 on also default to `global`, including IDs that this release does not
+know. An explicit `us-east5` for Anthropic, which earlier releases inserted by
+default, still means the default. The SDK uses the `aiplatform.us.rep.googleapis.com`
 and `aiplatform.eu.rep.googleapis.com` hosts for multi-region requests. Some
 recognized model IDs also have version rules. Use `VertexClient::context_for_model` with a `ModelDescriptor` to
 inspect the endpoint and resource path the SDK will use before making a request.

@@ -184,8 +184,10 @@ fn prepare_generation_request<'a>(
     let model = effective_model_name(descriptor);
     let single_candidate = model.starts_with("gemini-4-") || model.starts_with("gemini-3.8-flash");
     let ignores_sampling = single_candidate
-        || model.starts_with("gemini-3.6-flash")
-        || model.starts_with("gemini-3.7-flash");
+        || ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-helium"]
+            .iter()
+            .any(|prefix| model.starts_with(prefix))
+        || model.starts_with("gemini-nano-banana-3");
     if !ignores_sampling {
         return Ok(Cow::Borrowed(request));
     }
@@ -258,6 +260,19 @@ mod tests {
             );
         }
         assert_eq!(request.generation_config.unwrap().candidate_count, Some(1));
+    }
+
+    #[test]
+    fn models_that_refuse_sampling_options_do_not_receive_them() {
+        let request = GenerateContentRequest::new("test");
+        for model in ["gemini-3.5-flash-lite", "gemini-helium", "gemini-nano-banana-3"] {
+            let descriptor = ModelDescriptor::parse(model).unwrap();
+            let prepared = prepare_generation_request(&descriptor, &request).unwrap();
+            assert_eq!(
+                serde_json::to_value(prepared.as_ref()).unwrap()["generationConfig"],
+                json!({"maxOutputTokens": 2048, "candidateCount": 1})
+            );
+        }
     }
 
     #[test]

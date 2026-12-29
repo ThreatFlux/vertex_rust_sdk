@@ -119,7 +119,10 @@ fn level_rules(name: &str) -> Option<GeminiThinkingRules> {
     let info = get_model_info(name)?;
     let model = info.canonical_id.strip_prefix("publishers/google/models/")?;
     let (levels, default_level) = match model {
-        "gemini-4-carbon-cyber-permissive"
+        "gemini-4-hydrogen"
+        | "gemini-4-neon"
+        | "gemini-4-neon-cyber-permissive"
+        | "gemini-4-carbon-cyber-permissive"
         | "gemini-4-argon-cyber-permissive"
         | "gemini-3.1-pro"
         | "gemini-3.1-pro-preview"
@@ -133,7 +136,10 @@ fn level_rules(name: &str) -> Option<GeminiThinkingRules> {
         "gemini-3.5-flash-lite" | "gemini-3.1-flash-lite" | "gemini-3.1-flash-lite-preview" => {
             (ALL_LEVELS, Minimal)
         }
-        "gemini-3-flash-preview" | "gemini-robotics-er-2-preview" => (ALL_LEVELS, High),
+        "gemini-helium"
+        | "gemini-helium-cyber-permissive"
+        | "gemini-3-flash-preview"
+        | "gemini-robotics-er-2-preview" => (ALL_LEVELS, High),
         "gemini-nano-banana-2.1" => (&[Minimal, Medium, High][..], Medium),
         "gemini-3.1-flash-image" | "gemini-3.1-flash-lite-image" => (&[Minimal, High][..], Minimal),
         "gemini-3-pro-image" => (&[High][..], High),
