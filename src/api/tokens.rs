@@ -98,7 +98,7 @@ impl VertexClient {
     ) -> Result<R> {
         let descriptor = ModelDescriptor::parse(model)?;
         let context = self.model_request_context(&descriptor);
-        let path = format!("/v1/{}:{method}", context.resource_path);
+        let path = format!("/{}/{}:{method}", self.api_version(), context.resource_path);
         let url = self.build_url_for_endpoint(&context.endpoint, &path);
         let response = self.make_authenticated_request(&url, request).await?;
         let status = response.status();

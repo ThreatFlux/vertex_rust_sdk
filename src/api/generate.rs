@@ -78,7 +78,7 @@ impl VertexClient {
     ) -> Result<GenerateContentResponse> {
         let descriptor = ModelDescriptor::parse(model)?;
         let request = self.prepare_generation_request(&descriptor, request)?;
-        let version = generation_api_version(&descriptor);
+        let version = self.generation_api_version(&descriptor);
         self.post_generation(&descriptor, version, request.as_ref()).await
     }
 
@@ -101,6 +101,20 @@ impl VertexClient {
         let request = self.prepare_generation_request(&descriptor, request)?;
         let segment = SegmentRequest { request: request.as_ref(), continuation_token };
         self.post_generation(&descriptor, "v1beta1", &segment).await
+    }
+
+    /// The configured API version, except for models that only the beta serves.
+    pub(super) fn generation_api_version(&self, descriptor: &ModelDescriptor) -> &str {
+        let beta_only = descriptor.publisher() == "google"
+            && matches!(
+                effective_model_name(descriptor).as_str(),
+                "gemini-3.5-transcribe" | "gemini-3.5-transcribe-preview"
+            );
+        if beta_only {
+            "v1beta1"
+        } else {
+            self.api_version()
+        }
     }
 
     /// Adapt a request to the model and location that it is sent to.
@@ -156,19 +170,6 @@ pub(super) struct SegmentRequest<'a> {
     pub request: &'a GenerateContentRequest,
     #[serde(rename = "continuationToken", skip_serializing_if = "Option::is_none")]
     pub continuation_token: Option<&'a str>,
-}
-
-pub(super) fn generation_api_version(descriptor: &ModelDescriptor) -> &'static str {
-    if descriptor.publisher() == "google"
-        && matches!(
-            effective_model_name(descriptor).as_str(),
-            "gemini-3.5-transcribe" | "gemini-3.5-transcribe-preview"
-        )
-    {
-        "v1beta1"
-    } else {
-        "v1"
-    }
 }
 
 fn prepare_generation_request<'a>(
@@ -275,11 +276,25 @@ mod tests {
         }
     }
 
-    #[test]
-    fn routes_transcription_and_its_alias_to_the_beta_endpoint() {
-        for model in ["gemini-3.5-transcribe", "gemini-3-5-transcribe-preview"] {
-            let descriptor = ModelDescriptor::parse(model).unwrap();
-            assert_eq!(generation_api_version(&descriptor), "v1beta1");
+    #[tokio::test]
+    async fn uses_the_configured_api_version_and_the_beta_for_transcription() {
+        for configured in ["v1", "v1beta1"] {
+            let config = crate::config::Config {
+                project_id: "test-project".into(),
+                api_version: configured.into(),
+                ..Default::default()
+            };
+            let client = VertexClient::with_config_and_auth_provider(config, Box::new(TestAuth))
+                .await
+                .unwrap();
+            for (model, expected) in [
+                ("gemini-3.8-flash", configured),
+                ("gemini-3.5-transcribe", "v1beta1"),
+                ("gemini-3-5-transcribe-preview", "v1beta1"),
+            ] {
+                let descriptor = ModelDescriptor::parse(model).unwrap();
+                assert_eq!(client.generation_api_version(&descriptor), expected);
+            }
         }
     }
 

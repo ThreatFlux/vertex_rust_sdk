@@ -26,6 +26,7 @@ pub struct VertexClient {
     max_retries: u32,
     publisher_locations: HashMap<String, String>,
     custom_base_url: bool,
+    api_version: String,
 }
 
 #[derive(Debug, Clone)]
@@ -107,7 +108,7 @@ impl VertexClient {
         let request_timeout = Duration::from_secs(config.timeout_secs);
         let http_client = HttpClient::builder()
             .timeout(request_timeout)
-            .user_agent("vertex-rust-sdk/0.1.0")
+            .user_agent(crate::user_agent())
             .no_proxy()
             .build()
             .map_err(VertexError::Request)?;
@@ -128,6 +129,7 @@ impl VertexClient {
             max_retries: config.max_retries,
             publisher_locations,
             custom_base_url,
+            api_version: config.api_version,
         })
     }
 
@@ -151,6 +153,11 @@ impl VertexClient {
     #[must_use]
     pub fn location(&self) -> &str {
         &self.location
+    }
+
+    /// The configured version of the generation and token counting APIs.
+    pub(crate) fn api_version(&self) -> &str {
+        &self.api_version
     }
 
     pub(crate) const fn request_timeout(&self) -> Duration {
@@ -403,7 +410,7 @@ impl VertexClient {
     ) -> Result<CountTokensResponse> {
         let descriptor = ModelDescriptor::parse(model)?;
         let context = self.model_request_context(&descriptor);
-        let path = format!("/v1/{}:countTokens", context.resource_path);
+        let path = format!("/{}/{}:countTokens", self.api_version, context.resource_path);
         let url = self.build_url_for_endpoint(&context.endpoint, &path);
 
         let response = self.make_authenticated_request(&url, request).await?;

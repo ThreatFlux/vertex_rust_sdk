@@ -136,6 +136,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Other fixes
 
+- `Config::api_version` and `VERTEX_API_VERSION` take effect for content generation
+  and token counting.
+- The user agent names the version of the SDK instead of `0.1.0`.
 - Chat helpers send system messages as the system instruction. They put them
   among the contents, where Vertex only accepts the user and the model.
   `ChatConversation::to_request` builds the request.

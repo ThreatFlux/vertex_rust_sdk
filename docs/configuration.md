@@ -112,7 +112,7 @@ The first set variable wins:
 | Variable | Default | Implemented behavior |
 | --- | --- | --- |
 | `VERTEX_MODEL` | `gemini-3.8-flash` | Stored in `Config::model`; operations still receive a model argument explicitly |
-| `VERTEX_API_VERSION` | `v1` | Accepted values are `v1` and `v1beta1`; individual API methods currently choose their endpoint version in code |
+| `VERTEX_API_VERSION` | `v1` | Version for content generation and token counting: `v1` or `v1beta1`. Features that only the beta has use it either way |
 | `VERTEX_TIMEOUT` | `60` | Whole-client request timeout in seconds; invalid values fall back to 60 |
 | `VERTEX_MAX_RETRIES` | `3` | Additional attempts for selected HTTP responses; invalid values fall back to 3 |
 | `VERTEX_DEBUG` | unset | Sets `Config::debug` when present; does not initialize a logger by itself |

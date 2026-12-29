@@ -1,6 +1,6 @@
 //! Streaming content generation API
 
-use super::generate::{generation_api_version, SegmentRequest};
+use super::generate::SegmentRequest;
 use crate::client::VertexClient;
 use crate::error::{Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
@@ -71,7 +71,7 @@ impl VertexClient {
     ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamingResponse>> + Send>>> {
         let descriptor = ModelDescriptor::parse(model)?;
         let request = self.prepare_generation_request(&descriptor, request)?;
-        let version = generation_api_version(&descriptor);
+        let version = self.generation_api_version(&descriptor);
         self.stream_generation(&descriptor, version, request.as_ref(), SseParser::new()).await
     }
 
