@@ -3,7 +3,7 @@
 use crate::client::VertexClient;
 use crate::error::{Result, VertexError};
 use crate::models::{ChatMessage, GenerateContentRequest};
-use crate::types::{Content, GenerationConfig};
+use crate::types::{Content, GenerationConfig, Part};
 
 impl VertexClient {
     /// Simple chat completion (convenience method)
@@ -46,8 +46,7 @@ impl VertexClient {
     /// Returns an error when the Vertex API request fails or when the response
     /// does not contain any text content.
     pub async fn chat_impl(&self, model: &str, messages: Vec<ChatMessage>) -> Result<String> {
-        let contents: Vec<Content> = messages.into_iter().map(Into::into).collect();
-        let request = GenerateContentRequest::with_contents(contents);
+        let request = chat_request(messages);
         let response = self.generate_content(model, &request).await?;
 
         response.text().ok_or_else(|| VertexError::generic("No text content in response"))
@@ -105,8 +104,7 @@ impl VertexClient {
         conversation: &mut ChatConversation,
         config: &GenerationConfig,
     ) -> Result<String> {
-        let request = GenerateContentRequest::with_contents(conversation.to_contents())
-            .with_generation_config(config.clone());
+        let request = conversation.to_request().with_generation_config(config.clone());
 
         let response = self.generate_content(model, &request).await?;
 
@@ -133,8 +131,7 @@ impl VertexClient {
         messages: Vec<ChatMessage>,
         config: Option<GenerationConfig>,
     ) -> Result<crate::streaming::ChatStream> {
-        let contents: Vec<Content> = messages.into_iter().map(Into::into).collect();
-        let mut request = GenerateContentRequest::with_contents(contents);
+        let mut request = chat_request(messages);
 
         if let Some(config) = config {
             request = request.with_generation_config(config);
@@ -143,6 +140,22 @@ impl VertexClient {
         let stream = self.stream_generate_content_impl(model, &request).await?;
         Ok(crate::streaming::ChatStream::new(stream))
     }
+}
+
+/// Build a request from chat messages.
+///
+/// Contents may only come from the user or the model, so system messages go into
+/// the system instruction.
+fn chat_request(messages: impl IntoIterator<Item = ChatMessage>) -> GenerateContentRequest {
+    let (system, messages): (Vec<_>, Vec<_>) =
+        messages.into_iter().partition(|message| message.role == "system");
+    let mut request =
+        GenerateContentRequest::with_contents(messages.into_iter().map(Into::into).collect());
+    if !system.is_empty() {
+        let parts = system.into_iter().map(|message| Part::text(message.content)).collect();
+        request.system_instruction = Some(Content { role: "system".to_string(), parts });
+    }
+    request
 }
 
 /// Chat conversation manager
@@ -188,7 +201,18 @@ impl ChatConversation {
         self.messages.push(message);
     }
 
+    /// Build a request for the conversation, with the system message as its
+    /// system instruction
+    #[must_use]
+    pub fn to_request(&self) -> GenerateContentRequest {
+        let system = self.system_message.iter().map(ChatMessage::system);
+        chat_request(system.chain(self.messages.iter().cloned()))
+    }
+
     /// Get all messages as Content objects (for API requests)
+    ///
+    /// The system message is an ordinary content here, which Vertex does not
+    /// accept. Use [`Self::to_request`] to send the conversation.
     #[must_use]
     pub fn to_contents(&self) -> Vec<Content> {
         let mut contents = Vec::new();
@@ -303,6 +327,22 @@ mod tests {
         assert_eq!(contents[0].role, "system");
         assert_eq!(contents[1].role, "user");
         assert_eq!(contents[2].role, "model");
+    }
+
+    #[test]
+    fn system_messages_become_the_system_instruction() {
+        let mut conv = ChatConversation::with_system_message("Be brief");
+        conv.add_user_message("Hello");
+        conv.add_message(ChatMessage::system("Answer in French"));
+        conv.add_assistant_message("Bonjour");
+        let request = serde_json::to_value(conv.to_request()).unwrap();
+        assert_eq!(
+            request["systemInstruction"]["parts"],
+            serde_json::json!([{"text": "Be brief"}, {"text": "Answer in French"}])
+        );
+        assert_eq!(request["contents"].as_array().unwrap().len(), 2);
+        assert_eq!(request["contents"][1]["role"], "model");
+        assert!(ChatConversation::new().to_request().system_instruction.is_none());
     }
 
     #[test]

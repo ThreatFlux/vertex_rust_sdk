@@ -136,6 +136,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Other fixes
 
+- Chat helpers send system messages as the system instruction. They put them
+  among the contents, where Vertex only accepts the user and the model.
+  `ChatConversation::to_request` builds the request.
 - Embedding requests to `:predict` send `task_type`. They sent `taskType`, which
   Vertex ignores there, so vectors were not made for the chosen task. Add the
   `CODE_RETRIEVAL_QUERY` task. **Breaking:** `EmbeddingTaskType` is
