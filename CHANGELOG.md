@@ -134,6 +134,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking:** `CountTokensRequest` and `CountTokensResponse` have new fields
   and implement `Default`.
 
+### Other fixes
+
+- Embedding requests to `:predict` send `task_type`. They sent `taskType`, which
+  Vertex ignores there, so vectors were not made for the chosen task. Add the
+  `CODE_RETRIEVAL_QUERY` task. **Breaking:** `EmbeddingTaskType` is
+  non-exhaustive.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's

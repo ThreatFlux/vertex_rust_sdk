@@ -15,7 +15,7 @@ pub struct EmbeddingInstance {
     /// The text content to embed.
     pub content: String,
     /// Optional task type that describes the intended downstream use.
-    #[serde(rename = "taskType", skip_serializing_if = "Option::is_none")]
+    #[serde(alias = "taskType", skip_serializing_if = "Option::is_none")]
     pub task_type: Option<EmbeddingTaskType>,
     /// Optional title for the document (only meaningful for retrieval tasks).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -25,6 +25,7 @@ pub struct EmbeddingInstance {
 /// Task types recognised by the Vertex embeddings API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[non_exhaustive]
 pub enum EmbeddingTaskType {
     RetrievalQuery,
     RetrievalDocument,
@@ -33,6 +34,8 @@ pub enum EmbeddingTaskType {
     Clustering,
     QuestionAnswering,
     FactVerification,
+    /// A question in plain language that code answers.
+    CodeRetrievalQuery,
 }
 
 /// Optional parameters for the embeddings predict call.
@@ -393,6 +396,7 @@ fn embedding_2_text(instance: &EmbeddingInstance) -> String {
         Some(EmbeddingTaskType::Clustering) => "clustering",
         Some(EmbeddingTaskType::QuestionAnswering) => "question answering",
         Some(EmbeddingTaskType::FactVerification) => "fact checking",
+        Some(EmbeddingTaskType::CodeRetrievalQuery) => "code retrieval",
         Some(EmbeddingTaskType::RetrievalDocument) => {
             let title = instance.title.as_deref().unwrap_or("none");
             return format!("title: {title} | text: {content}");
@@ -454,9 +458,15 @@ mod tests {
 
     #[test]
     fn embedding_request_serialization() {
-        let req = EmbeddingRequest::new("test").with_output_dimensionality(128);
+        let req = EmbeddingRequest::new("test")
+            .with_task_type(EmbeddingTaskType::CodeRetrievalQuery)
+            .with_output_dimensionality(128);
         let json = serde_json::to_value(&req).unwrap();
-        assert_eq!(json["instances"][0]["content"], "test");
+        // Vertex ignores `taskType` in a prediction instance.
+        assert_eq!(
+            json["instances"][0],
+            serde_json::json!({"content": "test", "task_type": "CODE_RETRIEVAL_QUERY"})
+        );
         assert_eq!(json["parameters"]["outputDimensionality"], 128);
     }
 
