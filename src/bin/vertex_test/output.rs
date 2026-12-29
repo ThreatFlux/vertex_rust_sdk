@@ -133,12 +133,8 @@ pub fn display_citations(citations: &[Citation]) {
     let mut unique: Vec<Citation> = Vec::new();
 
     for citation in citations {
-        let url = citation.url.trim();
-        if url.is_empty() {
-            continue;
-        }
-
-        if seen.insert(url.to_string()) {
+        let source = citation_source(citation);
+        if !source.is_empty() && seen.insert(source.to_string()) {
             unique.push(citation.clone());
         }
     }
@@ -149,7 +145,7 @@ pub fn display_citations(citations: &[Citation]) {
 
     println!("\n{}", "Citations:".bold().yellow());
     for (index, citation) in unique.iter().enumerate() {
-        let url = citation.url.trim();
+        let url = citation_source(citation);
         let title = if citation.title.trim().is_empty() { url } else { citation.title.trim() };
 
         println!("  {}. {} {}", index + 1, title.bold(), url.blue().underline());
@@ -161,6 +157,16 @@ pub fn display_citations(citations: &[Citation]) {
             }
         }
     }
+}
+
+/// The address, document title, or search result source that a citation names.
+fn citation_source(citation: &Citation) -> &str {
+    [Some(citation.url.as_str()), citation.document_title.as_deref(), citation.source.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|source| !source.is_empty())
+        .unwrap_or_default()
 }
 
 pub fn is_query_only(value: &Value) -> bool {
@@ -179,13 +185,17 @@ pub fn pretty_json(value: &Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
 }
 
-pub const fn web_search_error_code_to_str(code: &WebSearchErrorCode) -> &'static str {
+pub fn web_search_error_code_to_str(code: &WebSearchErrorCode) -> &str {
     match code {
         WebSearchErrorCode::TooManyRequests => "too_many_requests",
         WebSearchErrorCode::InvalidInput => "invalid_input",
         WebSearchErrorCode::MaxUsesExceeded => "max_uses_exceeded",
         WebSearchErrorCode::QueryTooLong => "query_too_long",
         WebSearchErrorCode::Unavailable => "unavailable",
+        WebSearchErrorCode::InvalidToolInput => "invalid_tool_input",
+        WebSearchErrorCode::RequestTooLarge => "request_too_large",
+        WebSearchErrorCode::Other(code) => code,
+        _ => "unknown",
     }
 }
 

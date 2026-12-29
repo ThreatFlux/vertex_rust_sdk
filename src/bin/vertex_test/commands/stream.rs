@@ -105,6 +105,7 @@ async fn run_claude_stream(
                 display_non_text_block(&content_block);
             }
             Ok(StreamEvent::ContentBlockDelta { delta, .. }) => {
+                stream_citations.extend(delta.citation);
                 if let Some(text) = delta.text {
                     print_stream_delta(&text)?;
                 }

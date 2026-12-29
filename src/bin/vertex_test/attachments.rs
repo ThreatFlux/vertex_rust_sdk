@@ -203,6 +203,10 @@ pub fn merge_claude_usage(existing: Option<ClaudeUsage>, new_usage: &ClaudeUsage
         usage.cache_creation_input_tokens.max(new_usage.cache_creation_input_tokens);
     usage.cache_read_input_tokens =
         usage.cache_read_input_tokens.max(new_usage.cache_read_input_tokens);
+    let latest = new_usage.clone();
+    usage.cache_creation = latest.cache_creation.or(usage.cache_creation);
+    usage.output_tokens_details = latest.output_tokens_details.or(usage.output_tokens_details);
+    usage.server_tool_use = latest.server_tool_use.or(usage.server_tool_use);
     usage
 }
 
@@ -373,12 +377,14 @@ mod tests {
                 output_tokens: 5,
                 cache_creation_input_tokens: Some(100),
                 cache_read_input_tokens: Some(300),
+                ..ClaudeUsage::default()
             }),
             &ClaudeUsage {
                 input_tokens: 12,
                 output_tokens: 3,
                 cache_creation_input_tokens: Some(200),
                 cache_read_input_tokens: Some(250),
+                ..ClaudeUsage::default()
             },
         );
         assert_eq!(merged.input_tokens, 12);
@@ -393,6 +399,7 @@ mod tests {
                 output_tokens: 2,
                 cache_creation_input_tokens: Some(3),
                 cache_read_input_tokens: Some(4),
+                ..ClaudeUsage::default()
             },
         );
         assert_eq!(merged.input_tokens, 1);

@@ -1,5 +1,7 @@
+use super::citations::{null_as_default, Citation};
 use crate::Timestamp;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// Default Anthropics API version required by Vertex Claude endpoints.
@@ -35,16 +37,20 @@ impl std::fmt::Display for Role {
 }
 
 /// Multimodal content blocks supported by Claude.
+///
+/// Reading a reply never fails because of a block that this version does not
+/// know, or knows in another shape. Such a block is kept in [`Self::Other`].
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", remote = "Self")]
+#[non_exhaustive]
 pub enum ContentBlock {
     /// Plain text content.
     Text {
         text: String,
         #[serde(
             default,
-            deserialize_with = "deserialize_citations",
+            deserialize_with = "null_as_default",
             skip_serializing_if = "Vec::is_empty"
         )]
         citations: Vec<Citation>,
@@ -77,12 +83,28 @@ pub enum ContentBlock {
         #[serde(skip_serializing_if = "Option::is_none")]
         signature: Option<String>,
     },
+    /// Encrypted thinking that Claude withheld. Send it back unchanged.
+    RedactedThinking { data: String },
+    /// Any other block, as its complete JSON object.
+    #[serde(untagged)]
+    Other(Value),
 }
 
-fn deserialize_citations<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<Citation>, D::Error> {
-    Option::<Vec<Citation>>::deserialize(deserializer).map(Option::unwrap_or_default)
+impl Serialize for ContentBlock {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ContentBlock {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let block = Value::deserialize(deserializer)?;
+        // A toolset call only makes sense together with the toolset's name.
+        if block.get("toolset_name").is_some_and(|name| !name.is_null()) {
+            return Ok(Self::Other(block));
+        }
+        Self::deserialize(block).map_err(serde::de::Error::custom)
+    }
 }
 
 impl ContentBlock {
@@ -113,22 +135,34 @@ impl ContentBlock {
     pub fn as_text(&self) -> Option<&str> {
         match self {
             Self::Text { text, .. } => Some(text),
+            Self::Other(block) if block["type"] == "text" => block["text"].as_str(),
             _ => None,
         }
     }
-}
 
-/// Citation metadata returned alongside text content.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Citation {
-    #[serde(rename = "type")]
-    pub citation_type: String,
-    pub url: String,
-    pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub encrypted_index: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cited_text: Option<String>,
+    /// Get the ID, name, and input of a tool call.
+    ///
+    /// This also covers calls to the tools of a toolset, which are
+    /// [`Self::Other`] blocks. See [`Self::toolset_name`].
+    #[must_use]
+    pub fn as_tool_use(&self) -> Option<(&str, &str, &Value)> {
+        match self {
+            Self::ToolUse { id, name, input } => Some((id, name, input)),
+            Self::Other(block) if block["type"] == "tool_use" => {
+                Some((block["id"].as_str()?, block["name"].as_str()?, &block["input"]))
+            }
+            _ => None,
+        }
+    }
+
+    /// Get the name of the toolset that a tool call belongs to.
+    #[must_use]
+    pub fn toolset_name(&self) -> Option<&str> {
+        match self {
+            Self::Other(block) => block["toolset_name"].as_str(),
+            _ => None,
+        }
+    }
 }
 
 /// Collection returned from a web search tool invocation.
@@ -165,12 +199,18 @@ pub struct WebSearchToolError {
 /// Enumerates error codes returned by the web search tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum WebSearchErrorCode {
     TooManyRequests,
     InvalidInput,
+    InvalidToolInput,
     MaxUsesExceeded,
     QueryTooLong,
+    RequestTooLarge,
     Unavailable,
+    /// A code that this version does not know.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// Image payload supported by Claude messages.
@@ -457,6 +497,7 @@ impl Metadata {
 /// Reason why generation stopped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum StopReason {
     MaxTokens,
     EndTurn,
@@ -465,6 +506,11 @@ pub enum StopReason {
     PauseTurn,
     Refusal,
     ModelContextWindowExceeded,
+    /// Claude could not satisfy the output schema.
+    SchemaEnforcementFailed,
+    /// A reason that this version does not know.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// Effort level for adaptive thinking mode (Claude 4.6+).
@@ -952,7 +998,7 @@ impl MessageResponse {
 /// Token usage metadata returned by Anthropic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Usage {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub input_tokens: u32,
     #[serde(default)]
     pub output_tokens: u32,
@@ -960,6 +1006,49 @@ pub struct Usage {
     pub cache_creation_input_tokens: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_read_input_tokens: Option<u32>,
+    /// Tokens written to the cache, by how long they are kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_creation: Option<CacheCreation>,
+    /// Part of `output_tokens` that was spent on thinking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens_details: Option<OutputTokensDetails>,
+    /// Requests made by server tools.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_tool_use: Option<ServerToolUsage>,
+    /// Capacity tier that served the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
+    /// Inference speed that served the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
+}
+
+/// Cache writes by how long the entries are kept.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CacheCreation {
+    /// Tokens kept for 5 minutes.
+    pub ephemeral_5m_input_tokens: u32,
+    /// Tokens kept for 1 hour.
+    pub ephemeral_1h_input_tokens: u32,
+}
+
+/// Breakdown of the output tokens.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OutputTokensDetails {
+    /// Tokens spent on thinking.
+    pub thinking_tokens: u32,
+}
+
+/// Requests made by server tools.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerToolUsage {
+    /// Number of web searches.
+    pub web_search_requests: u32,
+    /// Number of web fetches.
+    pub web_fetch_requests: u32,
 }
 
 impl Usage {
@@ -989,7 +1078,7 @@ pub struct MessageDelta {
 }
 
 /// Streaming content block delta emitted during SSE sessions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContentBlockDelta {
     #[serde(rename = "type")]
     pub block_type: String,
@@ -1003,20 +1092,42 @@ pub struct ContentBlockDelta {
     /// Cryptographic signature chunks emitted after extended thinking text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
+    /// Citation to add to the current text block.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub citation: Option<Citation>,
 }
 
 /// High level SSE event wrapper for Claude streaming responses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum StreamEvent {
-    MessageStart { message: MessageResponse },
-    MessageDelta { delta: MessageDelta, usage: Usage },
+    MessageStart {
+        message: MessageResponse,
+    },
+    MessageDelta {
+        delta: MessageDelta,
+        usage: Usage,
+    },
     MessageStop,
-    ContentBlockStart { index: usize, content_block: ContentBlock },
-    ContentBlockDelta { index: usize, delta: ContentBlockDelta },
-    ContentBlockStop { index: usize },
+    ContentBlockStart {
+        index: usize,
+        content_block: ContentBlock,
+    },
+    ContentBlockDelta {
+        index: usize,
+        delta: ContentBlockDelta,
+    },
+    ContentBlockStop {
+        index: usize,
+    },
     Ping,
-    Error { error: HashMap<String, serde_json::Value> },
+    Error {
+        error: HashMap<String, serde_json::Value>,
+    },
+    /// An event that this version does not know, as its complete JSON object.
+    #[serde(untagged)]
+    Other(Value),
 }
 
 #[cfg(test)]
@@ -1059,6 +1170,7 @@ mod tests {
             output_tokens: 20,
             cache_creation_input_tokens: Some(30),
             cache_read_input_tokens: Some(40),
+            ..Usage::default()
         };
         assert_eq!(usage.total(), 100);
     }
@@ -1313,6 +1425,94 @@ mod tests {
 
         assert!(request.output_config.is_some());
         assert!(request.citations.as_ref().unwrap().enabled);
+    }
+
+    #[test]
+    fn unknown_values_do_not_fail_a_reply() {
+        let reply = serde_json::json!({
+            "id": "msg_1", "type": "message", "role": "assistant",
+            "content": [
+                {"type": "redacted_thinking", "data": "EmwKAhgB"},
+                {"type": "text", "text": "Green", "citations": [{
+                    "type": "char_location", "cited_text": "The grass is green.",
+                    "document_index": 0, "document_title": null, "file_id": null,
+                    "start_char_index": 0, "end_char_index": 20
+                }]},
+                {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": {
+                    "type": "web_search_tool_result_error", "error_code": "request_too_large"}},
+                {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_2", "content": {
+                    "type": "web_search_tool_result_error", "error_code": "brand_new"}},
+                {"type": "tool_use", "id": "toolu_1", "name": "screenshot", "input": {},
+                    "toolset_name": "computer"},
+                {"type": "holographic", "payload": [1, 2]}
+            ],
+            "stop_reason": "schema_enforcement_failed",
+            "stop_sequence": null,
+            "usage": {"input_tokens": 3, "output_tokens": 40,
+                "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 9},
+                "output_tokens_details": {"thinking_tokens": 30},
+                "server_tool_use": {"web_search_requests": 1, "web_fetch_requests": 0},
+                "service_tier": "standard"}
+        });
+        let message: MessageResponse = serde_json::from_value(reply.clone()).unwrap();
+        assert_eq!(message.stop_reason, Some(StopReason::SchemaEnforcementFailed));
+        assert_eq!(message.text(), "Green");
+        let usage = message.usage.as_ref().unwrap();
+        assert_eq!(usage.cache_creation.as_ref().unwrap().ephemeral_1h_input_tokens, 9);
+        assert_eq!(usage.output_tokens_details.as_ref().unwrap().thinking_tokens, 30);
+        assert!(
+            matches!(&message.content[0], ContentBlock::RedactedThinking { data } if data == "EmwKAhgB")
+        );
+        assert!(matches!(
+            &message.content[3],
+            ContentBlock::WebSearchToolResult { content: WebSearchToolContent::Error(error), .. }
+                if error.error_code == WebSearchErrorCode::Other("brand_new".into())
+        ));
+        let call = &message.content[4];
+        assert_eq!(
+            call.as_tool_use().map(|(id, name, _)| (id, name)),
+            Some(("toolu_1", "screenshot"))
+        );
+        assert_eq!(call.toolset_name(), Some("computer"));
+
+        // Blocks can be sent back as they came.
+        let sent = serde_json::to_value(&message.content).unwrap();
+        for index in [0, 2, 3, 4, 5] {
+            assert_eq!(sent[index], reply["content"][index]);
+        }
+
+        let reason: StopReason = serde_json::from_str("\"brand_new\"").unwrap();
+        assert_eq!(reason, StopReason::Other("brand_new".into()));
+        assert_eq!(serde_json::to_string(&reason).unwrap(), "\"brand_new\"");
+    }
+
+    #[test]
+    fn stream_events_keep_citations_and_unknown_events() {
+        let event: StreamEvent = serde_json::from_value(serde_json::json!({
+            "type": "content_block_delta", "index": 1, "delta": {
+                "type": "citations_delta", "citation": {
+                    "type": "page_location", "cited_text": "Water", "document_index": 0,
+                    "document_title": "PDF", "start_page_number": 5, "end_page_number": 6}}
+        }))
+        .unwrap();
+        assert!(matches!(
+            event,
+            StreamEvent::ContentBlockDelta { delta: ContentBlockDelta { citation: Some(citation), .. }, .. }
+                if citation.start_page_number == Some(5)
+        ));
+
+        let event: StreamEvent = serde_json::from_value(serde_json::json!({
+            "type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null},
+            "usage": {"input_tokens": null, "output_tokens": 7}
+        }))
+        .unwrap();
+        assert!(
+            matches!(event, StreamEvent::MessageDelta { usage, .. } if usage.output_tokens == 7)
+        );
+
+        let unknown = serde_json::json!({"type": "brand_new", "value": 1});
+        let event: StreamEvent = serde_json::from_value(unknown.clone()).unwrap();
+        assert!(matches!(event, StreamEvent::Other(value) if value == unknown));
     }
 
     #[test]

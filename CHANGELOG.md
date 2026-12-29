@@ -60,6 +60,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `vertex-test test-gemini2-flash` is now `test-default-model`; the old name
   still works.
 
+### Claude replies
+
+- A content block, stop reason, search error code or stream event that the SDK
+  does not know no longer fails the whole reply. It is kept in an `Other`
+  variant. `redacted_thinking` blocks, the `schema_enforcement_failed` stop
+  reason and the newer search error codes have their own variants.
+- Read citations of documents and search results, also from streams through
+  `ContentBlockDelta::citation`.
+- `Usage` reports cache writes by lifetime, thinking tokens, server tool requests,
+  the service tier and the speed.
+- **Breaking:** `ContentBlock`, `StopReason`, `WebSearchErrorCode` and
+  `StreamEvent` are non-exhaustive. `Citation`, `ContentBlockDelta` and `Usage`
+  have new fields and implement `Default`.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's
