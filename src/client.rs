@@ -36,6 +36,14 @@ pub struct ModelRequestContext {
     pub relative_path: String,
 }
 
+impl ModelRequestContext {
+    /// The `projects/{project}/locations/{location}` that holds the model.
+    pub(crate) fn parent(&self) -> &str {
+        let end = self.resource_path.match_indices('/').nth(3).map(|(index, _)| index);
+        &self.resource_path[..end.unwrap_or(self.resource_path.len())]
+    }
+}
+
 impl VertexClient {
     /// Create a new Vertex AI client from config
     ///
@@ -170,6 +178,14 @@ impl VertexClient {
         &self,
         descriptor: &ModelDescriptor,
     ) -> ModelRequestContext {
+        // A tuned model lives in one place, so its name decides where to call it.
+        if let Some(location) = descriptor.endpoint_location() {
+            return ModelRequestContext {
+                endpoint: self.endpoint_for_location(location),
+                resource_path: descriptor.resource_path(self.project_id(), location),
+                relative_path: descriptor.relative_path(),
+            };
+        }
         let model_name = effective_model_name(descriptor);
         let location = self.location_for_model(descriptor.publisher(), &model_name);
         let relative_path = format!("publishers/{}/models/{}", descriptor.publisher(), model_name);
@@ -245,17 +261,7 @@ impl VertexClient {
             return Ok(format!("{parent}/{resource}"));
         }
 
-        let segments: Vec<&str> = resource.split('/').collect();
-        let ["projects", project, "locations", location, kind, id] = segments[..] else {
-            return Err(invalid_resource(resource, collection));
-        };
-        if kind != collection {
-            return Err(invalid_resource(resource, collection));
-        }
-        // Domain-scoped project IDs look like `example.com:project`.
-        check_path_segment(&project.replacen(':', "-", 1), "project")?;
-        check_path_segment(location, "location")?;
-        check_path_segment(id, "resource ID")?;
+        let ResourceName { location, .. } = ResourceName::parse(resource, collection)?;
         Ok(format!("{}/{version}/{resource}", self.endpoint_for_location(location)))
     }
 
@@ -519,10 +525,34 @@ impl VertexClientBuilder {
     }
 }
 
-fn invalid_resource(resource: &str, collection: &str) -> VertexError {
-    VertexError::configuration(format!(
-        "Expected an ID or projects/*/locations/*/{collection}/*, got {resource}"
-    ))
+/// The parts of `projects/{project}/locations/{location}/{collection}/{id}`.
+pub(crate) struct ResourceName<'a> {
+    pub project: &'a str,
+    pub location: &'a str,
+    pub id: &'a str,
+}
+
+impl<'a> ResourceName<'a> {
+    /// Split the full name of a resource in `collection` and check each part.
+    pub(crate) fn parse(name: &'a str, collection: &str) -> Result<Self> {
+        let segments: Vec<&str> = name.split('/').collect();
+        let project_resource = match segments[..] {
+            ["projects", project, "locations", location, kind, id] if kind == collection => {
+                Some(Self { project, location, id })
+            }
+            _ => None,
+        };
+        let resource = project_resource.ok_or_else(|| {
+            VertexError::configuration(format!(
+                "Expected projects/*/locations/*/{collection}/*, got {name}"
+            ))
+        })?;
+        // Domain-scoped project IDs look like `example.com:project`.
+        check_path_segment(&resource.project.replacen(':', "-", 1), "project")?;
+        check_path_segment(resource.location, "location")?;
+        check_path_segment(resource.id, "resource ID")?;
+        Ok(resource)
+    }
 }
 
 /// Reject a value that would change the request path when put into a URL.
@@ -643,6 +673,16 @@ mod tests {
         VertexClient::with_config_and_auth_provider(config, Box::new(TestAuthProvider))
             .await
             .expect("vertex client")
+    }
+
+    #[tokio::test]
+    async fn a_tuned_model_is_called_where_its_endpoint_is() {
+        let client = build_test_client().await;
+        let name = "projects/123/locations/europe-west4/endpoints/456";
+        let context = client.context_for_model(&ModelDescriptor::parse(name).unwrap());
+        assert_eq!(context.endpoint, "https://europe-west4-aiplatform.googleapis.com");
+        assert_eq!(context.resource_path, name);
+        assert_eq!(context.parent(), "projects/123/locations/europe-west4");
     }
 
     #[tokio::test]

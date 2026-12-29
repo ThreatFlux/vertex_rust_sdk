@@ -24,7 +24,8 @@ pub struct CachedContent {
     /// Unique cache identifier
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Model the cache is for, as a short ID or a resource name.
+    /// Model the cache is for, as a short ID or a resource name. A tuned model
+    /// goes by the name of its endpoint.
     ///
     /// [`CacheApi::create_cache`] expands a short ID to the full resource name
     /// that the API expects.
@@ -356,12 +357,10 @@ impl<'a> CacheApi<'a> {
         })?;
         let descriptor = ModelDescriptor::parse(model)?;
         let context = self.client.model_request_context(&descriptor);
-        let (parent, _) = context.resource_path.split_once("/publishers/").ok_or_else(|| {
-            VertexError::configuration(format!("{model} is not a publisher model"))
-        })?;
-        let url = self
-            .client
-            .build_url_for_endpoint(&context.endpoint, &format!("/v1/{parent}/cachedContents"));
+        let url = self.client.build_url_for_endpoint(
+            &context.endpoint,
+            &format!("/v1/{}/cachedContents", context.parent()),
+        );
         cached_content.model = Some(context.resource_path);
 
         let request = CreateCachedContentRequest::new(cached_content);

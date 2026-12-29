@@ -128,10 +128,8 @@ impl VertexClient {
         // that serves their model, as `CacheApi::create_cache` puts them there.
         if let Some(id) = request.cached_content.as_deref().filter(|name| !name.contains('/')) {
             let context = self.model_request_context(descriptor);
-            if let Some((parent, _)) = context.resource_path.split_once("/publishers/") {
-                let name = format!("{parent}/cachedContents/{id}");
-                request.to_mut().cached_content = Some(name);
-            }
+            let name = format!("{}/cachedContents/{id}", context.parent());
+            request.to_mut().cached_content = Some(name);
         }
         Ok(request)
     }
