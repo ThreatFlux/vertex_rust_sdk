@@ -44,8 +44,9 @@ impl VertexClient {
     /// Returns an error when authentication cannot be configured or the
     /// provided config fails validation.
     pub async fn new(config: Config) -> Result<Self> {
-        let auth_provider =
-            from_env().await.map_err(|e| VertexError::Authentication { message: e.to_string() })?;
+        let auth_provider = from_env()
+            .await
+            .map_err(|e| VertexError::Authentication { message: format!("{e:#}") })?;
         Self::with_config_and_auth_provider(config, auth_provider).await
     }
 
@@ -56,8 +57,9 @@ impl VertexClient {
     /// Returns an error when authentication cannot be configured or the
     /// provided project/location pair is invalid.
     pub async fn new_legacy(project_id: &str, location: &str) -> Result<Self> {
-        let auth_provider =
-            from_env().await.map_err(|e| VertexError::Authentication { message: e.to_string() })?;
+        let auth_provider = from_env()
+            .await
+            .map_err(|e| VertexError::Authentication { message: format!("{e:#}") })?;
         Self::with_auth_provider(project_id, location, auth_provider).await
     }
 
@@ -185,16 +187,11 @@ impl VertexClient {
     }
 
     fn location_for_model(&self, publisher: &str, model: &str) -> String {
-        // Older configurations carry the SDK's former Anthropic default, which
-        // does not serve current Claude models.
-        let publisher_location =
-            self.publisher_locations.get(publisher).map(|location| location.trim()).filter(
-                |location| {
-                    !location.is_empty()
-                        && (publisher != "anthropic"
-                            || !location.eq_ignore_ascii_case(FORMER_ANTHROPIC_LOCATION))
-                },
-            );
+        let publisher_location = self
+            .publisher_locations
+            .get(publisher)
+            .map(|location| location.trim())
+            .filter(|location| !location.is_empty());
         if let Some(location) = publisher_location {
             return location.to_ascii_lowercase();
         }
@@ -296,7 +293,7 @@ impl VertexClient {
         self.auth_provider
             .get_token()
             .await
-            .map_err(|e| VertexError::Authentication { message: e.to_string() })
+            .map_err(|e| VertexError::Authentication { message: format!("{e:#}") })
     }
 
     /// Make an authenticated request
@@ -604,9 +601,6 @@ fn anthropic_model_version(model: &str) -> Option<&'static str> {
     }
 }
 
-/// Anthropic location that the SDK inserted by default before 2.0.
-const FORMER_ANTHROPIC_LOCATION: &str = "us-east5";
-
 const fn is_multi_region(location: &str) -> bool {
     location.eq_ignore_ascii_case("us") || location.eq_ignore_ascii_case("eu")
 }
@@ -640,12 +634,11 @@ mod tests {
     }
 
     async fn build_test_client() -> VertexClient {
-        let mut config = Config {
+        let config = Config {
             project_id: "test-project".to_string(),
             region: "us-central1".to_string(),
             ..Config::default()
         };
-        config.publisher_locations.insert("anthropic".to_string(), "us-east5".to_string());
 
         VertexClient::with_config_and_auth_provider(config, Box::new(TestAuthProvider))
             .await
@@ -806,8 +799,12 @@ mod tests {
 
     #[tokio::test]
     async fn explicit_claude_locations_win() {
-        for (location, expected) in [("us", "us"), ("europe-west1", "europe-west1"), ("", "global")]
-        {
+        for (location, expected) in [
+            ("us", "us"),
+            ("europe-west1", "europe-west1"),
+            ("us-east5", "us-east5"),
+            ("", "global"),
+        ] {
             let mut config = Config { project_id: "test-project".into(), ..Config::default() };
             config.publisher_locations.insert("anthropic".into(), location.into());
             let client =

@@ -49,14 +49,17 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   another one. `DEFAULT_ANTHROPIC_LOCATION` changes from `us-east5` to `global`,
   and `Config` no longer inserts it into `publisher_locations`. Before, a Claude
   model that the SDK did not know went to a region that does not serve it.
+- **Breaking:** a location that you configure for Claude always counts. The SDK
+  used to send most Claude models to `global` even when you named `us-east5`,
+  which now fails for models that this region does not serve.
 - Send Gemini generation models that the SDK does not know to `global`, except
   Gemini 2.5 and older, live and embedding models.
 - Add Gemini 4 Hydrogen and Neon, Gemini Helium, Gemini Nano Banana 3, Gemini
   Decision 2, Gemini Robotics ER 2 Streaming, Claude Opus 5.6 and Claude Sonnet
   5.6 to the model catalog.
 - `ModelInfo::retirement_date` returns the announced shutdown date.
-- Leave the default sampling options out for Gemini 3.5 Flash-Lite, Gemini
-  Helium and Gemini Nano Banana 3, which refuse or ignore them.
+- Leave the sampling options out for Gemini 3.5 Flash-Lite, Gemini Helium and
+  Gemini Nano Banana 3, which refuse or ignore them, also when you set them.
 - Examples, API samples and `vertex-test` use the SDK's default model instead of
   `gemini-2.0-flash-001` and `gemini-2.5-flash`, which are shut down.
   `vertex-test test-gemini2-flash` is now `test-default-model`; the old name
@@ -75,6 +78,24 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - **Breaking:** `ContentBlock`, `StopReason`, `WebSearchErrorCode` and
   `StreamEvent` are non-exhaustive. `Citation`, `ContentBlockDelta` and `Usage`
   have new fields and implement `Default`.
+
+### Claude requests
+
+- `claude_count_tokens` counts the input tokens of a request.
+- Content blocks and tools take their own `with_cache_control`, and
+  `CacheControl::ephemeral_1h` keeps a cache for an hour. `system_blocks` sets
+  the system prompt as blocks, so that part of it can be cached.
+- Documents can come from plain text or text blocks, and take a title, context
+  and a citation setting. `ContentBlock::tool_result_blocks` answers a tool call
+  with text, images and documents.
+- `RequestTool` has the bash, text editor and memory tools and the computer and
+  browser toolsets. `RequestTool::Other` sends any other tool, and `with_field`
+  sets any other option of a tool or block.
+- `fast_mode` asks for faster output.
+- `enable_citations` sets the option on each document. It set a field of the
+  request, which Claude does not have.
+- **Breaking:** `RequestTool` is non-exhaustive, and `CacheControl` has a `ttl`
+  and implements `Default`.
 
 ### Gemini replies
 
@@ -105,6 +126,7 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - Events that follow a comment or an empty event at the end of a stream are no
   longer lost.
 - A chunk that cannot be parsed is no longer written to the log in full.
+- An error that Vertex sends inside a Gemini stream keeps its status and message.
 
 ### New Gemini request features
 
@@ -140,6 +162,8 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 
 - `Config::api_version` and `VERTEX_API_VERSION` take effect for content generation
   and token counting.
+- A failed `:predict` embedding request returns the error of Vertex.
+- Authentication errors give the reason, not only the step that failed.
 - The user agent names the version of the SDK instead of `0.1.0`.
 - Chat helpers send system messages as the system instruction. They put them
   among the contents, where Vertex only accepts the user and the model.
@@ -158,6 +182,14 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - Page tokens are encoded.
 - **Breaking:** `Model` has new fields and implements `Default`.
 
+### Publisher model configuration
+
+- `publisher_model_config` and `set_publisher_model_config` read and set a
+  project's configuration of a publisher model: data sharing with the provider,
+  logging of requests and replies to BigQuery, inference event logging, and
+  Claude features. Some Claude models refuse requests until data sharing is on.
+  It sends your data to the provider, so the SDK never turns it on by itself.
+
 ### Interactions
 
 - `create_interaction_stream` streams a new interaction, `stream_interaction`
@@ -173,10 +205,10 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - **Breaking:** `ApplicationDefaultCredentials` uses the file that
   `gcloud auth application-default login` writes before it asks the gcloud CLI
   for a token, as other Google Cloud clients do. The two can be signed in with
-  different accounts.
-- Calls name the quota project of those files, or `GOOGLE_CLOUD_QUOTA_PROJECT`,
-  in `x-goog-user-project`. A custom provider can return one from the new
-  `AuthProvider::quota_project`.
+  different accounts, so a file that no longer works is an error.
+- `CredentialFileAuth` and `ApplicationDefaultCredentials` name the quota project
+  of the file, or `GOOGLE_CLOUD_QUOTA_PROJECT`, in `x-goog-user-project`. A
+  custom provider can return one from the new `AuthProvider::quota_project`.
 
 ### Changed
 
