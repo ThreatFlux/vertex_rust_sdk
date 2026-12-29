@@ -36,11 +36,13 @@ guide](2.0-migration.md) lists the breaking changes.
 | Interactions | `create_interaction`, `create_interaction_stream`, `stream_interaction`, `get_interaction`, `cancel_interaction`, `delete_interaction` | `interactions` | JSON calls, for example for Gemini Omni and Lyria 3. A broken stream can continue after the last event received |
 | Managed Gemma | `chat_completions`, `stream_chat_completions` | `endpoints/openapi/chat/completions` | Global endpoint with OpenAI-compatible JSON and SSE |
 | Publisher predictions | `predict`, `predict_long_running`, `fetch_predict_operation` | `:predict`, `:predictLongRunning`, `:fetchPredictOperation` | Model-specific JSON for Veo, Lyria 2, and Virtual Try-On |
+| Batch prediction jobs | `batch_jobs()` with `create`, `create_in`, `get`, `list`, `list_in`, `cancel`, `delete` | v1 `batchPredictionJobs` | Gemini, Claude and tuned models, with Cloud Storage, BigQuery or multimodal datasets. Claude batches need a single region. A create is sent once |
+| Tuning jobs | `tuning_jobs()` with `create`, `create_in`, `get`, `list`, `list_in`, `cancel` | v1 `tuningJobs` | Supervised and preference tuning, from a base or tuned model. A create is sent once |
+| Tuned models | Any generation call with `projects/*/locations/*/endpoints/*` as the model | `endpoints` | Runs in the project and location of the endpoint. Also for caches and token counting |
 | Publisher model configuration | `publisher_model_config`, `set_publisher_model_config` | v1beta1 `:fetchPublisherModelConfig`, `:setPublisherModelConfig` | Data sharing with the provider, request logging, inference event logging and Claude features. A change is sent once |
 | Media request helpers | `media`, inline/file data types | Generation endpoints | MIME classification and typed multimodal request parts |
 | Command-line applications | `vertex`, `vertex-chat`, `vertex-test` | Multiple | Available with the `cli` Cargo feature |
 
-<!-- TODO batch/tuning -->
 
 The implementation lives primarily in [`src/client.rs`](../src/client.rs),
 [`src/api/`](../src/api/), [`src/cache.rs`](../src/cache.rs), and
@@ -91,8 +93,8 @@ operations in this crate:
 
 | Area | Current status |
 | --- | --- |
-| Batch prediction and batch generation jobs | Not implemented <!-- TODO batch/tuning --> |
-| Model tuning, training, and pipelines | Not implemented <!-- TODO batch/tuning --> |
+| Reading and writing the files of batch jobs | Not implemented; use a Cloud Storage or BigQuery client |
+| Tuning that only v1beta1 has, training, and pipelines | Not implemented. This covers reinforcement tuning, distillation, full fine-tuning and tuning of partner models |
 | Endpoint deployment and custom model serving | Not implemented |
 | Vector Search, RAG Engine, and evaluation services | No calls to manage them. `Tool::retrieval` can search an existing RAG corpus or Vertex AI Search data store |
 | API-key authentication | Not implemented; the client sends OAuth bearer tokens |

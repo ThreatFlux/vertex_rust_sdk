@@ -32,7 +32,7 @@ implemented.
 2. If `GOOGLE_APPLICATION_CREDENTIALS` is set, `CredentialFileAuth` reads that
    file. It can be of any [supported type](#credential-files).
 3. Otherwise, `ApplicationDefaultCredentials` is constructed. When a token is
-   first needed, it takes the first of these that gives one:
+   first needed, it uses the first of these that is there:
 
    1. `GOOGLE_ACCESS_TOKEN`.
    2. The application default credentials file that
@@ -86,9 +86,9 @@ gcloud auth login                       # signs in the gcloud CLI itself
 
 The file is `application_default_credentials.json` in `CLOUDSDK_CONFIG` when that
 is set, and otherwise in `~/.config/gcloud`, or `%APPDATA%\gcloud` on Windows. If
-it cannot be read or gives no token, the SDK writes a `tracing` warning and goes
-on to the gcloud CLI. Earlier releases ignored the file; see the
-[2.0 migration guide](2.0-migration.md#sign-in-with-gcloud).
+it cannot be used or gives no token, the call fails. The SDK does not go on to the
+gcloud CLI, which could be signed in with another account. Earlier releases
+ignored the file; see the [2.0 migration guide](2.0-migration.md#sign-in-with-gcloud).
 
 ### Quota project
 

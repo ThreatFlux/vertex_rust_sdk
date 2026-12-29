@@ -51,7 +51,8 @@ and known scope boundaries.
 - Models: Claude runs in `global` by default, and
   `ModelInfo::retirement_date` gives announced shutdown dates.
 
-<!-- TODO batch/tuning -->
+- Batch prediction jobs, and supervised, preference and continuous tuning jobs. A
+  tuned model is called by the name of its endpoint.
 - Claude: token counting, cache settings for single blocks and tools, citations
   and options on documents, images in tool results, and the bash, text editor,
   memory, computer and browser tools.
@@ -158,13 +159,13 @@ before deploying to production.
 | Models and locations | `VertexClient::models` | Implemented; see discovery caveat below |
 | Claude on Vertex | `claude_message`, `claude_stream`, `claude_count_tokens` | Implemented |
 | Publisher model configuration | `publisher_model_config`, `set_publisher_model_config` | Data sharing and logging settings of a project |
+| Batch prediction jobs | `VertexClient::batch_jobs` | Create, read, list, cancel and delete |
+| Tuning jobs | `VertexClient::tuning_jobs` | Supervised and preference tuning, also of a tuned model |
 | Gemini Live | `VertexClient::connect_live`, `LiveSession` | Bidirectional WebSocket with JSON messages |
 | Interactions (Gemini Omni, Lyria 3) | `create_interaction`, `create_interaction_stream`, `stream_interaction`, `get_interaction`, `cancel_interaction`, `delete_interaction` | JSON requests, with streaming and background results |
 | Managed Gemma | `chat_completions`, `stream_chat_completions` | OpenAI-compatible JSON requests |
 | Veo, Lyria 2, and Virtual Try-On | `predict`, `predict_long_running`, `fetch_predict_operation` | JSON prediction requests |
 | Command-line applications | `vertex`, `vertex-chat`, `vertex-test` | Optional `cli` feature |
-
-<!-- TODO batch/tuning -->
 
 `ModelsApi::get_gemini_models` returns a built-in snapshot; it is not live
 service discovery. Prefer service-backed listing methods when current project

@@ -173,8 +173,9 @@ Error: Authentication failed: No credentials found. Set GOOGLE_ACCESS_TOKEN or
 GOOGLE_APPLICATION_CREDENTIALS, or run gcloud auth application-default login.
 ```
 
-**Solution**: Provide one of the credentials that the message names. A
-credential file that cannot be loaded stops the CLI at the start instead.
+**Solution**: Provide one of the credentials that the message names. A file in
+`GOOGLE_APPLICATION_CREDENTIALS` that cannot be loaded stops the CLI at the start
+instead.
 
 ### Project Not Found
 
@@ -326,8 +327,6 @@ command refuses a level that it knows the model lacks.
 
 Gemini 2.5 models take `--thinking-budget` instead. The two options cannot be
 combined.
-
-<!-- TODO batch/tuning -->
 
 ### `vertex-test`
 

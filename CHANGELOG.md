@@ -51,7 +51,8 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   model that the SDK did not know went to a region that does not serve it.
 - **Breaking:** a location that you configure for Claude always counts. The SDK
   used to send most Claude models to `global` even when you named `us-east5`,
-  which now fails for models that this region does not serve.
+  which now fails for models that this region does not serve. Configurations that
+  an earlier release wrote to a file hold that value.
 - Send Gemini generation models that the SDK does not know to `global`, except
   Gemini 2.5 and older, live and embedding models.
 - Add Gemini 4 Hydrogen and Neon, Gemini Helium, Gemini Nano Banana 3, Gemini
@@ -182,6 +183,17 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - Page tokens are encoded.
 - **Breaking:** `Model` has new fields and implements `Default`.
 
+### Batch and tuning jobs
+
+- `batch_jobs` creates, reads, lists, cancels and deletes batch prediction jobs
+  for Gemini, Claude and tuned models, with Cloud Storage, BigQuery or multimodal
+  datasets.
+- `tuning_jobs` creates, reads, lists and cancels supervised and preference tuning
+  jobs, from a base model or a tuned one.
+- A tuned model can be called by the name of its endpoint,
+  `projects/*/locations/*/endpoints/*`, for generation, token counting and caches.
+  The name of its registry entry is refused, because it cannot be called.
+
 ### Publisher model configuration
 
 - `publisher_model_config` and `set_publisher_model_config` read and set a
@@ -205,7 +217,9 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - **Breaking:** `ApplicationDefaultCredentials` uses the file that
   `gcloud auth application-default login` writes before it asks the gcloud CLI
   for a token, as other Google Cloud clients do. The two can be signed in with
-  different accounts, so a file that no longer works is an error.
+  different accounts, so a file that does not work is an error.
+- Concurrent calls share one token renewal, and a token that is still valid
+  outlives a failed one. Sign-in requests time out after 30 seconds.
 - `CredentialFileAuth` and `ApplicationDefaultCredentials` name the quota project
   of the file, or `GOOGLE_CLOUD_QUOTA_PROJECT`, in `x-goog-user-project`. A
   custom provider can return one from the new `AuthProvider::quota_project`.
