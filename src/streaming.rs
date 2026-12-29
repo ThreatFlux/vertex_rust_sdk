@@ -78,8 +78,8 @@ impl SseParser {
         match serde_json::from_str::<T>(&data_payload) {
             Ok(response) => Ok(Some(response)),
             Err(e) => {
-                // Log the problematic data for debugging
-                log::warn!("Failed to parse SSE data: {data_payload} - Error: {e}");
+                // The payload can hold private model output, so only log the error.
+                log::warn!("Failed to parse {} bytes of SSE data: {e}", data_payload.len());
                 Err(VertexError::streaming(format!("Failed to parse streaming response: {e}")))
             }
         }

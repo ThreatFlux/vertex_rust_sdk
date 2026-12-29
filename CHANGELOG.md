@@ -89,6 +89,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   non-exhaustive. `ExecutableCode` and `CodeExecutionResult` have an `id` and
   implement `Default`.
 
+### Streaming
+
+- Characters that a network chunk splits are no longer garbled.
+- Events that follow a comment or an empty event at the end of a stream are no
+  longer lost.
+- A chunk that cannot be parsed is no longer written to the log in full.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's

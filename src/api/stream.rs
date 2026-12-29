@@ -7,7 +7,7 @@ use crate::model_descriptor::ModelDescriptor;
 use crate::models::{GenerateContentRequest, GenerateContentSegment, StreamingResponse};
 use crate::streaming::{SegmentSseParser, SseParser};
 use crate::streaming_support::{SsePayloadParser, SseStreamState};
-use futures_util::stream::{self, Stream, TryStreamExt};
+use futures_util::stream::Stream;
 use reqwest::header;
 use serde::Serialize;
 use std::pin::Pin;
@@ -140,26 +140,8 @@ impl VertexClient {
             return Err(VertexError::http(status, error_text));
         }
 
-        let byte_stream = response.bytes_stream();
-        let state = SseStreamState::new(Box::pin(byte_stream), parser);
-
-        let stream = stream::try_unfold(state, |mut state| async move {
-            loop {
-                if let Some(event) = state.try_parsed_event()? {
-                    return Ok(Some((event, state)));
-                }
-
-                if !state.advance().await? {
-                    if let Some(event) = state.try_parsed_event()? {
-                        return Ok(Some((event, state)));
-                    }
-                    return Ok(None);
-                }
-            }
-        })
-        .into_stream();
-
-        Ok(Box::pin(stream))
+        let state = SseStreamState::new(Box::pin(response.bytes_stream()), parser);
+        Ok(state.into_events())
     }
 }
 
