@@ -116,6 +116,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   penalties, log probabilities, routing and audio timestamps, and the `VIDEO`
   modality. `GenerateContentRequest` has fields for labels, Model Armor and media
   output. `with_extra` on both sends any field that the SDK does not know.
+- `Part` can carry a video section and frame rate, a media resolution, a video
+  processing strategy, an image role, document pages, spreadsheet cells and an
+  audio section.
 - **Breaking:** `ThinkingLevel` and `ResponseModality` are non-exhaustive.
   `GenerationConfig` and `GenerateContentRequest` have new fields; end struct
   literals with `..GenerationConfig::model_defaults()` or `..Default::default()`.

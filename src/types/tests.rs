@@ -609,3 +609,49 @@ fn refused_prompts_say_why() {
     let chunk: crate::StreamingResponse = serde_json::from_value(reply).unwrap();
     assert_eq!(chunk.block_reason(), Some("PROHIBITED_CONTENT"));
 }
+
+#[test]
+fn media_parts_carry_their_options() {
+    let video = Part::file_data("gs://bucket/talk.mp4".into(), "video/mp4".into())
+        .with_video_metadata(VideoMetadata {
+            start_offset: Some("10s".into()),
+            end_offset: Some("25.5s".into()),
+            fps: Some(5.0),
+            ..Default::default()
+        })
+        .with_media_resolution(MediaResolution::Low)
+        .with_media_processing("AGENTIC");
+    let mask = Part::inline_data("AA==", "image/png").with_image_reference_type("MASK");
+    let document =
+        Part::inline_data("AA==", "application/pdf").with_document_metadata(DocumentMetadata {
+            start_page: Some(2),
+            end_page: Some(3),
+            ..Default::default()
+        });
+    let sheet =
+        Part::inline_data("AA==", "text/csv").with_spreadsheet_metadata(SpreadsheetMetadata {
+            visible_cells: Some("A1:D10".into()),
+            ..Default::default()
+        });
+    let audio = Part::inline_data("AA==", "audio/wav")
+        .with_audio_metadata(AudioMetadata { start_offset: Some("1s".into()), end_offset: None });
+    assert_eq!(mask.as_inline_data().unwrap().mime_type, "image/png");
+
+    let expected = serde_json::json!([
+        {"fileData": {"fileUri": "gs://bucket/talk.mp4", "mimeType": "video/mp4"},
+            "videoMetadata": {"startOffset": "10s", "endOffset": "25.5s", "fps": 5.0},
+            "mediaResolution": {"level": "MEDIA_RESOLUTION_LOW"}, "mediaProcessing": "AGENTIC"},
+        {"inlineData": {"data": "AA==", "mimeType": "image/png"},
+            "imageMetadata": {"referenceType": "MASK"}},
+        {"inlineData": {"data": "AA==", "mimeType": "application/pdf"},
+            "documentMetadata": {"startPage": 2, "endPage": 3}},
+        {"inlineData": {"data": "AA==", "mimeType": "text/csv"},
+            "spreadsheetMetadata": {"visibleCells": "A1:D10"}},
+        {"inlineData": {"data": "AA==", "mimeType": "audio/wav"},
+            "audioMetadata": {"startOffset": "1s"}}
+    ]);
+    let parts = [video, mask, document, sheet, audio];
+    assert_eq!(serde_json::to_value(&parts).unwrap(), expected);
+    let read: Vec<Part> = serde_json::from_value(expected.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), expected);
+}

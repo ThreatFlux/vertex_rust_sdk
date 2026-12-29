@@ -24,7 +24,8 @@ pub use config::{
     ThinkingConfig, ThinkingLevel, VideoResponseFormat,
 };
 pub use content::{
-    AnnotatedPart, Content, FileData, InlineData, Part, SpeechMetadata, ThinkingPart,
+    AnnotatedPart, AudioMetadata, Content, DocumentMetadata, FileData, InlineData, Part,
+    SpeechMetadata, SpreadsheetMetadata, ThinkingPart, VideoMetadata,
 };
 pub use function_calling::{
     FunctionCall, FunctionDeclaration, FunctionResponse, ToolCall, ToolResponse,

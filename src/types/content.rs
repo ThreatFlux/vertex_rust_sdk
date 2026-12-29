@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::code_execution::{CodeExecutionResult, ExecutableCode, Language, Outcome};
+use super::config::MediaResolution;
 use super::function_calling::{FunctionCall, FunctionResponse, ToolCall, ToolResponse};
 
 /// Thinking content from models with thinking mode enabled.
@@ -18,7 +19,7 @@ pub struct ThinkingPart {
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum Part {
-    /// A content part with Vertex thought or speech metadata.
+    /// A content part with thought, speech, or media metadata.
     Annotated(AnnotatedPart),
 
     /// Text content.
@@ -126,10 +127,7 @@ impl Part {
     /// Create a text-to-speech part with an optional speaker and speaking style.
     #[must_use]
     pub fn speech_text(text: impl Into<String>, metadata: SpeechMetadata) -> Self {
-        Self::Annotated(AnnotatedPart {
-            metadata: PartMetadata { speech_metadata: Some(metadata), ..Default::default() },
-            part: Some(Box::new(Self::text(text))),
-        })
+        Self::text(text).annotate(|part| part.speech_metadata = Some(metadata))
     }
 
     /// The opaque thought signature to preserve when sending this part back to Vertex.
@@ -194,6 +192,60 @@ impl Part {
         }
     }
 
+    /// Use only a section of a video, or sample it at another frame rate.
+    #[must_use]
+    pub fn with_video_metadata(self, metadata: VideoMetadata) -> Self {
+        self.annotate(|part| part.video_metadata = Some(metadata))
+    }
+
+    /// Set how closely the model looks at this image, video, or document.
+    #[must_use]
+    pub fn with_media_resolution(self, level: MediaResolution) -> Self {
+        self.annotate(|part| {
+            part.media_resolution = Some(PartMediaResolution { level: Some(level) });
+        })
+    }
+
+    /// Set how the model processes this video: `STATIC` or `AGENTIC`.
+    #[must_use]
+    pub fn with_media_processing(self, strategy: impl Into<String>) -> Self {
+        self.annotate(|part| part.media_processing = Some(strategy.into()))
+    }
+
+    /// Set how the model uses this input image: `BASE_IMAGE` or `MASK`.
+    #[must_use]
+    pub fn with_image_reference_type(self, reference_type: impl Into<String>) -> Self {
+        let metadata = ImageMetadata { reference_type: Some(reference_type.into()) };
+        self.annotate(|part| part.image_metadata = Some(metadata))
+    }
+
+    /// Use only some pages or layers of a document.
+    #[must_use]
+    pub fn with_document_metadata(self, metadata: DocumentMetadata) -> Self {
+        self.annotate(|part| part.document_metadata = Some(metadata))
+    }
+
+    /// Use only some sheets, cells, or layers of a spreadsheet.
+    #[must_use]
+    pub fn with_spreadsheet_metadata(self, metadata: SpreadsheetMetadata) -> Self {
+        self.annotate(|part| part.spreadsheet_metadata = Some(metadata))
+    }
+
+    /// Use only a section of an audio recording.
+    #[must_use]
+    pub fn with_audio_metadata(self, metadata: AudioMetadata) -> Self {
+        self.annotate(|part| part.audio_metadata = Some(metadata))
+    }
+
+    fn annotate(self, set: impl FnOnce(&mut PartMetadata)) -> Self {
+        let mut annotated = match self {
+            Self::Annotated(annotated) => annotated,
+            part => AnnotatedPart { metadata: Box::default(), part: Some(Box::new(part)) },
+        };
+        set(&mut annotated.metadata);
+        Self::Annotated(annotated)
+    }
+
     pub(crate) fn payload(&self) -> Option<&Self> {
         match self {
             Self::Annotated(part) => part.part.as_deref(),
@@ -206,7 +258,7 @@ impl Part {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnnotatedPart {
     #[serde(flatten)]
-    metadata: PartMetadata,
+    metadata: Box<PartMetadata>,
     #[serde(
         flatten,
         serialize_with = "serialize_payload",
@@ -239,43 +291,119 @@ fn deserialize_payload<'de, D: serde::Deserializer<'de>>(
     Ok(Some(part))
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", try_from = "PartMetadataWire")]
-struct PartMetadata {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    thought_signature: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    thought: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    speech_metadata: Option<SpeechMetadata>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    audio_transcription: Option<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PartMetadataWire {
-    thought_signature: Option<String>,
-    thought: Option<bool>,
-    speech_metadata: Option<SpeechMetadata>,
-    audio_transcription: Option<serde_json::Value>,
-}
-
-impl TryFrom<PartMetadataWire> for PartMetadata {
-    type Error = &'static str;
-
-    fn try_from(wire: PartMetadataWire) -> Result<Self, Self::Error> {
-        let PartMetadataWire { thought_signature, thought, speech_metadata, audio_transcription } =
-            wire;
-        if thought_signature.is_none()
-            && thought.is_none()
-            && speech_metadata.is_none()
-            && audio_transcription.is_none()
-        {
-            return Err("part has no annotations");
+macro_rules! part_metadata {
+    ($($field:ident: $type:ty),+ $(,)?) => {
+        #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+        #[serde(rename_all = "camelCase", try_from = "PartMetadataWire")]
+        struct PartMetadata {
+            $(#[serde(skip_serializing_if = "Option::is_none")]
+            $field: Option<$type>,)+
         }
-        Ok(Self { thought_signature, thought, speech_metadata, audio_transcription })
-    }
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PartMetadataWire {
+            $($field: Option<$type>,)+
+        }
+
+        impl TryFrom<PartMetadataWire> for PartMetadata {
+            type Error = &'static str;
+
+            fn try_from(wire: PartMetadataWire) -> Result<Self, Self::Error> {
+                if $(wire.$field.is_none())&&+ {
+                    return Err("part has no annotations");
+                }
+                Ok(Self { $($field: wire.$field),+ })
+            }
+        }
+    };
+}
+
+part_metadata! {
+    thought_signature: String,
+    thought: bool,
+    speech_metadata: SpeechMetadata,
+    audio_transcription: serde_json::Value,
+    video_metadata: VideoMetadata,
+    media_resolution: PartMediaResolution,
+    media_processing: String,
+    image_metadata: ImageMetadata,
+    document_metadata: DocumentMetadata,
+    spreadsheet_metadata: SpreadsheetMetadata,
+    audio_metadata: AudioMetadata,
+}
+
+/// Which section of a video to use, and how to sample it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoMetadata {
+    /// Start of the section, such as `10s`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_offset: Option<String>,
+    /// End of the section, such as `25.5s`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_offset: Option<String>,
+    /// Frames per second to look at, up to 24. Vertex uses 1 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fps: Option<f64>,
+    /// Layers to use: `FRAMES`, `AUDIO`, or `TRANSCRIPT`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub content_layers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PartMediaResolution {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    level: Option<MediaResolution>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImageMetadata {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference_type: Option<String>,
+}
+
+/// Which pages and layers of a document to use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentMetadata {
+    /// First page, counted from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_page: Option<i32>,
+    /// Last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_page: Option<i32>,
+    /// Layers to use: `PAGE_IMAGE` or `PAGE_TEXT`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub content_layers: Vec<String>,
+}
+
+/// Which cells and layers of a spreadsheet to use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpreadsheetMetadata {
+    /// Sheet to use, counted from 1. Vertex uses all of them by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sheet_index: Option<i32>,
+    /// Cells to use, such as `A1:D10`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visible_cells: Option<String>,
+    /// Layers to use: `DATA`, `FORMULAS`, or `VISUAL`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub content_layers: Vec<String>,
+}
+
+/// Which section of an audio recording to use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioMetadata {
+    /// Start of the section, such as `10s`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_offset: Option<String>,
+    /// End of the section, such as `25.5s`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_offset: Option<String>,
 }
 
 /// Directions for a Gemini text-to-speech segment.
