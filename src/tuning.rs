@@ -26,8 +26,9 @@
 
 use crate::cache::EncryptionSpec;
 use crate::client::{ResourceName, VertexClient};
-use crate::error::Result;
+use crate::error::{Result, VertexError};
 use crate::jobs::{JobError, JobState, Jobs, ListJobsRequest};
+use crate::model_descriptor::ModelDescriptor;
 use crate::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -541,8 +542,9 @@ impl<'a> TuningJobsApi<'a> {
 
     /// Start a tuning job
     ///
-    /// The job runs in the client's location, or in the location of the tuned
-    /// model that it starts from. The tuned model and its endpoint stay there.
+    /// The job runs in the client's location, or in the one that the full name
+    /// of its base model or of the tuned model it starts from gives. The tuned
+    /// model and its endpoint stay there.
     ///
     /// The job is billable. The request is sent once, without retries. After a
     /// failure that leaves the outcome open, such as a timeout, check
@@ -550,14 +552,27 @@ impl<'a> TuningJobsApi<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error when the name of the tuned model to start from is
-    /// invalid, or the API returns an unsuccessful response.
+    /// Returns an error when the name of the model to start from is invalid or
+    /// gives another project, or when the API returns an unsuccessful response.
     pub async fn create(&self, job: &TuningJob) -> Result<TuningJob> {
-        let location = match &job.pre_tuned_model {
-            Some(model) => ResourceName::parse(&model.tuned_model_name, "models")?.location,
-            None => self.client.location(),
+        let named = self.named_location(job)?;
+        let location = named.as_deref().unwrap_or_else(|| self.client.location());
+        self.jobs().create(location, job).await
+    }
+
+    /// The location that the job's model names fix.
+    fn named_location(&self, job: &TuningJob) -> Result<Option<String>> {
+        if let Some(model) = &job.pre_tuned_model {
+            let name = ResourceName::parse(&model.tuned_model_name, "models")?;
+            return Ok(Some(name.location.to_string()));
+        }
+        // Only a full name says more than the model.
+        let base_model = job.base_model.as_deref().filter(|name| name.starts_with("projects/"));
+        let Some(base_model) = base_model else {
+            return Ok(None);
         };
-        self.create_in(location, job).await
+        let descriptor = ModelDescriptor::parse(base_model)?;
+        Ok(self.client.location_in_project(&descriptor)?.map(ToString::to_string))
     }
 
     /// Start a tuning job in a given location
@@ -566,9 +581,16 @@ impl<'a> TuningJobsApi<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error when the location is invalid, or the API returns an
+    /// Returns an error when the location is invalid, when the job starts from a
+    /// model whose name gives another location, or when the API returns an
     /// unsuccessful response.
     pub async fn create_in(&self, location: &str, job: &TuningJob) -> Result<TuningJob> {
+        let named = self.named_location(job)?;
+        if let Some(named) = named.filter(|named| !named.eq_ignore_ascii_case(location)) {
+            return Err(VertexError::configuration(format!(
+                "The job is for {location}, but the model is in {named}"
+            )));
+        }
         self.jobs().create(location, job).await
     }
 

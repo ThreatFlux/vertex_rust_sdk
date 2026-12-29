@@ -1,4 +1,4 @@
-use crate::client::ResourceName;
+use crate::client::{check_path_segment, ResourceName};
 use crate::error::VertexError;
 
 /// Represents a Vertex AI model reference including its publisher.
@@ -22,9 +22,13 @@ struct Scope {
 
 impl ModelDescriptor {
     /// Create a new descriptor from publisher and model name.
+    ///
+    /// This does not check the names. Use [`Self::parse`] for input that you do
+    /// not trust.
     #[must_use]
     pub fn new<P: Into<String>, M: Into<String>>(publisher: P, model: M) -> Self {
-        Self { publisher: publisher.into(), model: model.into(), scope: None, is_endpoint: false }
+        let publisher = publisher.into().to_ascii_lowercase();
+        Self { publisher, model: model.into(), scope: None, is_endpoint: false }
     }
 
     /// Parse a model string into a descriptor.
@@ -40,8 +44,7 @@ impl ModelDescriptor {
     /// # Errors
     ///
     /// Returns an error when the provided model identifier is empty or does not
-    /// match a supported format, or holds a project or location that is not
-    /// valid. The registry name of a tuned model,
+    /// match a supported format, or holds a part that is not valid in a URL. The registry name of a tuned model,
     /// `projects/{project}/locations/{location}/models/{model}`, is refused,
     /// because only its endpoint answers requests.
     pub fn parse(model: &str) -> Result<Self, VertexError> {
@@ -50,6 +53,13 @@ impl ModelDescriptor {
             return Err(VertexError::configuration("Model name cannot be empty"));
         }
 
+        let descriptor = Self::parse_name(trimmed)?;
+        check_path_segment(&descriptor.publisher, "publisher")?;
+        check_path_segment(&descriptor.model, "model")?;
+        Ok(descriptor)
+    }
+
+    fn parse_name(trimmed: &str) -> Result<Self, VertexError> {
         if let Some((parent, path)) = trimmed.split_once("/publishers/") {
             let descriptor = Self::parse_publisher_path(&format!("publishers/{path}"))?;
             if parent.is_empty() {
@@ -116,6 +126,11 @@ impl ModelDescriptor {
     #[must_use]
     pub fn location(&self) -> Option<&str> {
         self.scope.as_ref().map(|scope| scope.location.as_str())
+    }
+
+    /// Project that a full resource name gives.
+    pub(crate) fn project(&self) -> Option<&str> {
+        self.scope.as_ref().map(|scope| scope.project.as_str())
     }
 
     /// Another model ID of the same publisher, project, and location.

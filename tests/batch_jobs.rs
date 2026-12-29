@@ -138,6 +138,34 @@ async fn claude_jobs_need_a_single_region() {
 }
 
 #[tokio::test]
+async fn a_job_does_not_leave_the_location_that_somebody_chose() {
+    let mut server = Server::new_async().await;
+    let any = server.mock("POST", Matcher::Any).expect(0).create_async().await;
+    let config = Config {
+        project_id: "test-project".into(),
+        base_url_override: Some(server.url()),
+        publisher_locations: [("Anthropic".to_string(), "eu".to_string())].into(),
+        ..Config::default()
+    };
+    let auth = Box::new(TestAuth);
+    let in_eu = VertexClient::with_config_and_auth_provider(config, auth).await.unwrap();
+    let error = in_eu.batch_jobs().create(&job("claude-sonnet-5")).await.unwrap_err();
+    assert!(error.to_string().contains("not eu"), "{error}");
+
+    let client = client(&server).await;
+    let claude = "projects/test-project/locations/eu/publishers/anthropic/models/claude-sonnet-5";
+    let error = client.batch_jobs().create(&job(claude)).await.unwrap_err();
+    assert!(error.to_string().contains("not eu"), "{error}");
+    let gemini = "projects/test-project/locations/europe-west4/publishers/google/models/gemini-9";
+    let error = client.batch_jobs().create_in("us-central1", &job(gemini)).await.unwrap_err();
+    assert!(error.to_string().contains("europe-west4"), "{error}");
+    let other = "projects/other/locations/eu/publishers/google/models/gemini-9";
+    let error = client.batch_jobs().create(&job(other)).await.unwrap_err();
+    assert!(error.to_string().contains("names other"), "{error}");
+    any.assert_async().await;
+}
+
+#[tokio::test]
 async fn a_tuned_model_runs_in_its_own_location() {
     let mut server = Server::new_async().await;
     let model = "projects/987654/locations/europe-west4/models/42@2";

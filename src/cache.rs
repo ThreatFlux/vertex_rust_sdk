@@ -345,6 +345,9 @@ impl<'a> CacheApi<'a> {
     /// The cache is created in the location that the client uses for the
     /// cache's model, so that generation requests for that model can read it.
     ///
+    /// The request is sent once, without retries, because every cache is billed
+    /// until it expires.
+    ///
     /// # Errors
     ///
     /// Returns an error when the cache has no model, building the request URL
@@ -364,7 +367,9 @@ impl<'a> CacheApi<'a> {
         cached_content.model = Some(context.resource_path);
 
         let request = CreateCachedContentRequest::new(cached_content);
-        let response = self.client.make_authenticated_request(&url, &request).await?;
+        // A second POST could store, and bill, a second cache.
+        let request = self.client.http_client().post(url).json(&request);
+        let response = self.client.authorize(request).await?.send().await?;
         decode(response, "create cache").await
     }
 

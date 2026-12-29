@@ -368,9 +368,9 @@ impl<'a> BatchJobsApi<'a> {
     /// Start a job in the location that the client uses for its model
     ///
     /// A tuned model runs in its own location. Claude batches need a single
-    /// region, so when the client sends Claude requests to `global` or to a
-    /// multi-region, the job starts in the client's location instead. Use
-    /// [`Self::create_in`] to pick another one.
+    /// region. Without a location for Claude in the configuration or in the model
+    /// name, the job starts in the client's location. Use [`Self::create_in`] to
+    /// pick another one.
     ///
     /// The job is billable. The request is sent once, without retries. After a
     /// failure that leaves the outcome open, such as a timeout, check
@@ -381,17 +381,21 @@ impl<'a> BatchJobsApi<'a> {
     /// Returns an error when the model name is invalid, a Claude job has no
     /// single region to run in, or the API returns an unsuccessful response.
     pub async fn create(&self, job: &BatchPredictionJob) -> Result<BatchPredictionJob> {
-        let (location, model) = self.place(&job.model)?;
-        let needs_single_region = model.starts_with("publishers/anthropic/");
-        let location = [location.as_str(), self.client.location()]
-            .into_iter()
-            .find(|location| !needs_single_region || is_single_region(location))
-            .ok_or_else(|| {
-                VertexError::configuration(
-                    "Claude batch jobs need a single region. Set one with BatchJobsApi::create_in.",
-                )
-            })?;
-        self.send(location, model, job).await
+        let Place { mut location, model, is_named } = self.place(&job.model)?;
+        if model.starts_with("publishers/anthropic/") && !is_single_region(&location) {
+            // Only the SDK's own default gives way. A location that somebody
+            // chose may be there to keep the data in place.
+            if !is_named && self.client.publisher_location("anthropic").is_none() {
+                location = self.client.location().to_string();
+            }
+            if !is_single_region(&location) {
+                return Err(VertexError::configuration(format!(
+                    "Claude batch jobs need a single region, not {location}. \
+                     Set one with BatchJobsApi::create_in and the short model ID."
+                )));
+            }
+        }
+        self.send(&location, model, job).await
     }
 
     /// Start a job in a given location
@@ -400,15 +404,22 @@ impl<'a> BatchJobsApi<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error when the model name or location is invalid, or the API
-    /// returns an unsuccessful response.
+    /// Returns an error when the model name or location is invalid, when a full
+    /// model name gives another location, or when the API returns an
+    /// unsuccessful response.
     pub async fn create_in(
         &self,
         location: &str,
         job: &BatchPredictionJob,
     ) -> Result<BatchPredictionJob> {
-        let (_, model) = self.place(&job.model)?;
-        self.send(location, model, job).await
+        let place = self.place(&job.model)?;
+        if place.is_named && !place.location.eq_ignore_ascii_case(location) {
+            return Err(VertexError::configuration(format!(
+                "The job is for {location}, but the model is in {}",
+                place.location
+            )));
+        }
+        self.send(location, place.model, job).await
     }
 
     /// Get a job by resource name or ID
@@ -481,21 +492,18 @@ impl<'a> BatchJobsApi<'a> {
     }
 
     /// Where to run a job for this model, and what the API calls the model.
-    fn place(&self, model: &str) -> Result<(String, String)> {
+    fn place(&self, model: &str) -> Result<Place> {
         let model = model.trim();
         if model.starts_with("projects/") && !model.contains("/publishers/") {
             let tuned = ResourceName::parse(model, "models")?;
-            return Ok((tuned.location.to_string(), model.to_string()));
+            let location = tuned.location.to_string();
+            return Ok(Place { location, model: model.to_string(), is_named: true });
         }
         let descriptor = ModelDescriptor::parse(model)?;
         let context = self.client.model_request_context(&descriptor);
-        let project = self.client.project_id();
-        if !context.parent().starts_with(&format!("projects/{project}/")) {
-            return Err(VertexError::configuration(format!(
-                "A batch job runs in the client's project {project}, but the model names another: {model}"
-            )));
-        }
-        Ok((context.location().to_string(), context.relative_path))
+        let is_named = self.client.location_in_project(&descriptor)?.is_some();
+        let location = context.location().to_string();
+        Ok(Place { location, model: context.relative_path, is_named })
     }
 
     async fn send(
@@ -506,6 +514,14 @@ impl<'a> BatchJobsApi<'a> {
     ) -> Result<BatchPredictionJob> {
         self.jobs().create(location, &BatchPredictionJob { model, ..job.clone() }).await
     }
+}
+
+/// Where a job runs, and what the API calls its model.
+struct Place {
+    location: String,
+    model: String,
+    /// Whether the location comes from the model's full name.
+    is_named: bool,
 }
 
 /// The part of a deletion's `google.longrunning.Operation` that matters here.

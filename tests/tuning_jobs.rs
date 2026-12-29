@@ -255,3 +255,23 @@ async fn a_failed_create_is_not_repeated() {
     assert!(error.to_string().contains("Try later"), "{error}");
     create.assert_async().await;
 }
+
+#[tokio::test]
+async fn a_full_base_model_name_decides_where_the_job_runs() {
+    let mut server = Server::new_async().await;
+    let model = "projects/test-project/locations/europe-west4/publishers/google/models/gemini-9";
+    let create = server
+        .mock("POST", "/v1/projects/test-project/locations/europe-west4/tuningJobs")
+        .with_body("{}")
+        .create_async()
+        .await;
+    let client = client(&server).await;
+    client.tuning_jobs().create(&TuningJob::new(model)).await.unwrap();
+    let error =
+        client.tuning_jobs().create_in("us-central1", &TuningJob::new(model)).await.unwrap_err();
+    assert!(error.to_string().contains("europe-west4"), "{error}");
+    let other = TuningJob::new(model.replace("test-project", "other"));
+    let error = client.tuning_jobs().create(&other).await.unwrap_err();
+    assert!(error.to_string().contains("names other"), "{error}");
+    create.assert_async().await;
+}

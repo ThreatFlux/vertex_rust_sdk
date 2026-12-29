@@ -181,6 +181,14 @@ impl Config {
             anyhow::bail!("Region is required");
         }
 
+        // A location becomes part of the host that receives the credentials.
+        let publisher_locations = self.publisher_locations.values().map(|location| location.trim());
+        for location in publisher_locations.chain([self.region.as_str()]) {
+            if !is_location(location) {
+                anyhow::bail!("Invalid location: {location:?}");
+            }
+        }
+
         if !["v1", "v1beta1"].contains(&self.api_version.as_str()) {
             anyhow::bail!("Invalid API version. Must be 'v1' or 'v1beta1'");
         }
@@ -223,6 +231,11 @@ impl Default for Config {
             base_url_override: None,
         }
     }
+}
+
+/// Whether a value can be a location: letters, digits and hyphens only.
+pub(crate) fn is_location(value: &str) -> bool {
+    value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 /// Resolve the Vertex endpoint hostname for a given region/location.

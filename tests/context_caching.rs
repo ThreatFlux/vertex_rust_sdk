@@ -3,12 +3,13 @@
 
 mod common;
 
-use common::{client, get, post};
+use common::{client, get, post, TestAuth};
 use mockito::{Matcher, Server};
 use serde_json::json;
 use threatflux_vertex_rust_sdk::{
     cache::{CachedContent, UpdateCachedContentRequest},
-    GenerateContentRequest,
+    config::Config,
+    GenerateContentRequest, VertexClient,
 };
 
 const PARENT: &str = "projects/test-project/locations/global";
@@ -154,4 +155,26 @@ async fn a_full_model_name_decides_where_its_cache_goes() {
     client.generate_content(&model, &request).await.unwrap();
     create.assert_async().await;
     generate.assert_async().await;
+}
+
+#[tokio::test]
+async fn a_failed_create_is_not_repeated() {
+    let mut server = Server::new_async().await;
+    let create = server
+        .mock("POST", format!("/v1/{PARENT}/cachedContents").as_str())
+        .with_status(504)
+        .expect(1)
+        .create_async()
+        .await;
+    let config = Config {
+        project_id: "test-project".into(),
+        base_url_override: Some(server.url()),
+        max_retries: 3,
+        ..Config::default()
+    };
+    let client =
+        VertexClient::with_config_and_auth_provider(config, Box::new(TestAuth)).await.unwrap();
+    let cache = CachedContent::from_text("A long guide").with_model("gemini-3.8-flash");
+    assert!(client.cache().create_cache(cache).await.is_err());
+    create.assert_async().await;
 }

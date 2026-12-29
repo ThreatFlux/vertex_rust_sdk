@@ -41,6 +41,11 @@ implemented.
    4. The Google Cloud metadata service for the attached default service
       account.
 
+   The gcloud CLI is skipped when it is missing or nobody is signed in to it.
+   When it fails for another reason, the call fails with its message, because the
+   metadata service may stand for another account. An empty `GOOGLE_ACCESS_TOKEN`
+   counts as unset.
+
 Partial inline service-account variables do not select `EnvAuth`; resolution
 continues to the next source.
 
@@ -67,12 +72,14 @@ These sources are not supported, and loading such a file returns an error:
 - Federation from AWS (`environment_id`), from an executable or with a
   certificate.
 - Impersonation whose source credentials impersonate another account.
+- Credentials for a cloud other than Google Cloud, whose `universe_domain` is not
+  `googleapis.com`.
 
 A federation file names the addresses that receive tokens. Load only files from
 a source you trust. The addresses that receive credentials must use HTTPS, except
 on the local machine. A subject token can also come from a link-local address over
 HTTP, because Azure's metadata server has no HTTPS. Sign-in requests follow no
-redirects.
+redirects and use no proxy.
 
 ### Local gcloud behavior
 
@@ -88,9 +95,10 @@ gcloud auth login                       # signs in the gcloud CLI itself
 
 The file is `application_default_credentials.json` in `CLOUDSDK_CONFIG` when that
 is set, and otherwise in `~/.config/gcloud`, or `%APPDATA%\gcloud` on Windows. If
-it is there but cannot be read or used, or gives no token, the call fails. The SDK does not go on to the
-gcloud CLI, which could be signed in with another account. Earlier releases
-ignored the file; see the [2.0 migration guide](2.0-migration.md#sign-in-with-gcloud).
+it is there but cannot be read or used, or gives no token, the call fails. The
+SDK does not go on to the gcloud CLI, which could be signed in with another
+account. Earlier releases ignored the file; see the
+[2.0 migration guide](2.0-migration.md#sign-in-with-gcloud).
 
 ### Quota project
 
@@ -185,7 +193,9 @@ it on by itself.
 ## Explicit configuration
 
 Construct `Config` directly when deployment configuration should not come from
-ambient environment variables:
+ambient environment variables. Values that you set there win. Only a base URL or a
+Claude location that you leave out still comes from `VERTEX_BASE_URL`,
+`VERTEX_ANTHROPIC_LOCATION` or `VERTEX_ANTHROPIC_REGION`:
 
 ```rust,no_run
 use threatflux_vertex_rust_sdk::{config::Config, VertexClient};
@@ -219,7 +229,9 @@ Explicit publisher locations come first, then a primary region of `us` or `eu`,
 then the model's default. Every Claude model defaults to `global`, because
 regional endpoints only serve older Claude models. Gemini generation models from
 Gemini 3 on also default to `global`, including IDs that this release does not
-know. A location that you configure always counts. The SDK uses the
+know. A location that you configure always counts. Locations hold only letters,
+digits and hyphens; a client with any other value is refused, because the value
+becomes part of the host name. The SDK uses the
 `aiplatform.us.rep.googleapis.com` and `aiplatform.eu.rep.googleapis.com` hosts
 for multi-region requests. Some recognized model IDs also have version rules. Use
 `VertexClient::context_for_model` with a `ModelDescriptor` to inspect the endpoint
@@ -228,6 +240,13 @@ and resource path the SDK will use before making a request.
 A context cache is created in the location of its model, by the same rules. A
 bare cache ID in a generation request also means that location. The other cache
 methods look up a bare ID in the primary region, so pass them the full name.
+
+Batch and tuning jobs follow a full model name, too. Claude batch jobs need a
+single region: without a configured or named location for Claude they start in the
+primary region, and with one that is no single region they are refused.
+Interactions run in the location that `publisher_locations` sets for `google`, or
+in a primary region of `us` or `eu`, and otherwise in `global`.
+
 Do not derive current provider availability from these routing rules.
 
 ## Timeouts and retries
@@ -243,9 +262,9 @@ Automatic retries occur only when the service returns one of these statuses:
 - `503 Service Unavailable`
 - `504 Gateway Timeout`
 
-Prediction calls, new interactions, deletions and cache updates are sent only once,
-whatever the status, so that a retry cannot start a second billable job or repeat
-a change.
+Prediction calls, new interactions, caches, batch jobs and tuning jobs, deletions
+and cache updates are sent only once, whatever the status, so that a retry cannot
+start a second billable job or repeat a change. No call follows a redirect.
 
 `max_retries` counts retries after the initial request. A value of `0` disables
 automatic retries. Numeric `Retry-After` seconds are honored. Otherwise delays

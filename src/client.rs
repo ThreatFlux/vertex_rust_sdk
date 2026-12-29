@@ -1,7 +1,7 @@
 //! Vertex AI client implementation
 
 use crate::auth::{from_env, AuthProvider};
-use crate::config::{endpoint_for_region, Config, DEFAULT_ANTHROPIC_LOCATION};
+use crate::config::{endpoint_for_region, is_location, Config, DEFAULT_ANTHROPIC_LOCATION};
 use crate::error::{Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
 use crate::model_info::{gemini_default_location, get_model_info};
@@ -10,7 +10,9 @@ use crate::models::{
     StreamingResponse,
 };
 use futures_util::stream::Stream;
-use reqwest::{header, Client as HttpClient, RequestBuilder, Response, StatusCode};
+use reqwest::{
+    header, redirect::Policy, Client as HttpClient, RequestBuilder, Response, StatusCode,
+};
 use std::collections::HashMap;
 use std::pin::Pin;
 use tokio::time::{sleep, Duration};
@@ -125,6 +127,8 @@ impl VertexClient {
             .timeout(request_timeout)
             .user_agent(crate::user_agent())
             .no_proxy()
+            // A redirect would repeat a billable call, or show it to another host.
+            .redirect(Policy::none())
             .build()
             .map_err(VertexError::Request)?;
 
@@ -148,14 +152,16 @@ impl VertexClient {
         })
     }
 
-    fn prepare_publisher_locations(
-        mut overrides: HashMap<String, String>,
-    ) -> HashMap<String, String> {
-        if let Some(env_override) = Config::anthropic_location_override() {
-            overrides.insert("anthropic".to_string(), env_override);
+    /// Publisher names are lowercase. The environment only fills a gap here.
+    fn prepare_publisher_locations(configured: HashMap<String, String>) -> HashMap<String, String> {
+        let mut locations: HashMap<_, _> = configured
+            .into_iter()
+            .map(|(publisher, location)| (publisher.to_ascii_lowercase(), location))
+            .collect();
+        if let Some(location) = Config::anthropic_location_override() {
+            locations.entry("anthropic".to_string()).or_insert(location);
         }
-
-        overrides
+        locations
     }
 
     /// Get the project ID
@@ -202,14 +208,30 @@ impl VertexClient {
         self.model_request_context(descriptor)
     }
 
+    /// The location that the configuration sets for a publisher.
+    pub(crate) fn publisher_location(&self, publisher: &str) -> Option<String> {
+        let location = self.publisher_locations.get(publisher)?.trim();
+        (!location.is_empty()).then(|| location.to_ascii_lowercase())
+    }
+
+    /// The location that a full model name fixes, for calls that start work in
+    /// the client's own project.
+    pub(crate) fn location_in_project<'a>(
+        &self,
+        descriptor: &'a ModelDescriptor,
+    ) -> Result<Option<&'a str>> {
+        let project = self.project_id();
+        match descriptor.project() {
+            Some(other) if other != project => Err(VertexError::configuration(format!(
+                "The call runs in the client's project {project}, but the model names {other}"
+            ))),
+            _ => Ok(descriptor.location()),
+        }
+    }
+
     fn location_for_model(&self, publisher: &str, model: &str) -> String {
-        let publisher_location = self
-            .publisher_locations
-            .get(publisher)
-            .map(|location| location.trim())
-            .filter(|location| !location.is_empty());
-        if let Some(location) = publisher_location {
-            return location.to_ascii_lowercase();
+        if let Some(location) = self.publisher_location(publisher) {
+            return location;
         }
         if is_multi_region(&self.location) {
             return self.location.to_ascii_lowercase();
@@ -239,7 +261,7 @@ impl VertexClient {
         collection: &str,
     ) -> Result<String> {
         let location = location.to_ascii_lowercase();
-        check_path_segment(&location, "location")?;
+        check_location(&location)?;
         let endpoint = self.endpoint_for_location(&location);
         let project = self.project_id();
         Ok(format!("{endpoint}/{version}/projects/{project}/locations/{location}/{collection}"))
@@ -561,9 +583,18 @@ impl<'a> ResourceName<'a> {
         })?;
         // Domain-scoped project IDs look like `example.com:project`.
         check_path_segment(&resource.project.replacen(':', "-", 1), "project")?;
-        check_path_segment(resource.location, "location")?;
+        check_location(resource.location)?;
         check_path_segment(resource.id, "resource ID")?;
         Ok(resource)
+    }
+}
+
+/// Reject a value that would change the request's host or path.
+fn check_location(location: &str) -> Result<()> {
+    if is_location(location) && !location.is_empty() {
+        Ok(())
+    } else {
+        Err(VertexError::configuration(format!("Invalid location: {location:?}")))
     }
 }
 
@@ -643,7 +674,7 @@ fn anthropic_model_version(model: &str) -> Option<&'static str> {
     }
 }
 
-const fn is_multi_region(location: &str) -> bool {
+pub(crate) const fn is_multi_region(location: &str) -> bool {
     location.eq_ignore_ascii_case("us") || location.eq_ignore_ascii_case("eu")
 }
 
@@ -881,6 +912,49 @@ mod tests {
             let context = client.model_request_context(&descriptor);
             assert_eq!(context.resource_path.split('/').nth(3), Some(expected));
         }
+    }
+
+    #[tokio::test]
+    async fn names_cannot_change_the_host_or_the_method() {
+        for location in ["evil.example/", "a@b", "a.b", "a_b"] {
+            let auth = Box::new(TestAuthProvider);
+            assert!(VertexClient::with_auth_provider("p", location, auth).await.is_err());
+            let mut config = Config { project_id: "p".into(), ..Config::default() };
+            config.publisher_locations.insert("google".into(), location.into());
+            let auth = Box::new(TestAuthProvider);
+            assert!(VertexClient::with_config_and_auth_provider(config, auth).await.is_err());
+            let name = format!("projects/p/locations/{location}/publishers/google/models/m");
+            assert!(ModelDescriptor::parse(&name).is_err(), "{name}");
+        }
+        for model in [
+            "google/veo-3.1:predictLongRunning?x=",
+            "models/..",
+            "publishers/google/models/x/../y",
+            "publishers/a b/models/x",
+        ] {
+            assert!(ModelDescriptor::parse(model).is_err(), "{model}");
+        }
+        let model = ModelDescriptor::parse("publishers/Anthropic/models/claude-opus-5").unwrap();
+        assert_eq!(model.publisher(), "anthropic");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::significant_drop_tightening)]
+    async fn calls_do_not_follow_redirects() {
+        let mut server = mockito::Server::new_async().await;
+        let redirect = server
+            .mock("POST", "/start")
+            .with_status(307)
+            .with_header("location", "/elsewhere")
+            .create_async()
+            .await;
+        let elsewhere = server.mock("POST", "/elsewhere").expect(0).create_async().await;
+        let client = build_test_client().await;
+        let url = format!("{}/start", server.url());
+        let response = client.make_authenticated_request(&url, &"prompt").await.unwrap();
+        assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+        redirect.assert_async().await;
+        elsewhere.assert_async().await;
     }
 
     #[tokio::test]

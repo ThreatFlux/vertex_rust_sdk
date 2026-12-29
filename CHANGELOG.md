@@ -23,6 +23,7 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - Send `updateMask=expireTime` when an update sets an expiry time.
 - Expand a bare cache ID in a generation request to the full name that Vertex
   requires.
+- Send `create_cache` once. A retry could leave a second cache that is billed.
 - Add tool configuration and customer-managed encryption keys to caches.
 - `vertex cache create` takes `--model` and `vertex cache list` takes
   `--location`.
@@ -57,6 +58,11 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - **Breaking:** a full model name, `projects/*/locations/*/publishers/*/models/*`,
   keeps its project and location. They used to be replaced by those of the client
   without notice, so a request or a cache could go to another place.
+- A location that code sets in a `Config` wins over `VERTEX_ANTHROPIC_LOCATION`,
+  publisher names ignore case, and interactions use the location that
+  `publisher_locations` sets for `google`.
+- Refuse locations and model names that would change the host or path of a
+  request. A region such as `evil.example/` used to receive the access token.
 - Send Gemini generation models that the SDK does not know to `global`, except
   Gemini 2.5 and older, live and embedding models.
 - Add Gemini 4 Hydrogen and Neon, Gemini Helium, Gemini Nano Banana 3, Gemini
@@ -223,8 +229,11 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   for a token, as other Google Cloud clients do. The two can be signed in with
   different accounts, so a file that does not work is an error.
 - Concurrent calls share one token renewal, and a token that is still valid
-  outlives a failed one. Sign-in requests time out after 30 seconds
-  and follow no redirects.
+  outlives a failed one. Sign-in requests time out after 30 seconds, follow no
+  redirects and use no proxy.
+- A gcloud CLI that is signed in but fails is an error, instead of a silent
+  switch to the account of the metadata service.
+- Refuse credentials for another cloud (`universe_domain`).
 - **Breaking:** a service account key whose `token_uri` does not use HTTPS is
   refused, except on the local machine.
 - `CredentialFileAuth` and `ApplicationDefaultCredentials` name the quota project

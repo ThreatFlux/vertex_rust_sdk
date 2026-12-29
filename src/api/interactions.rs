@@ -7,8 +7,9 @@ use futures_util::{future, Stream, StreamExt};
 use reqwest::{Response, Url};
 use serde_json::{json, Value};
 
-use crate::client::VertexClient;
+use crate::client::{is_multi_region, VertexClient};
 use crate::error::{ApiError, Result, VertexError};
+use crate::model_descriptor::ModelDescriptor;
 
 /// Events of an interaction, as JSON.
 pub type InteractionStream = Pin<Box<dyn Stream<Item = Result<Value>> + Send>>;
@@ -20,14 +21,19 @@ impl VertexClient {
     /// and input. For background execution, set `"background": true` and use
     /// the returned `id` with [`Self::get_interaction`] to poll for the result.
     /// Gemini Omni and Lyria 3 use this API for video and music generation.
-    /// Select the `global` location for those models. For long synchronous
-    /// generations, set the client request timeout to cover the generation.
+    /// For long synchronous generations, set the client request timeout to cover
+    /// the generation.
+    ///
+    /// Interactions run in the location that `publisher_locations` sets for
+    /// `google`, otherwise in the client's location when that is `us` or `eu`,
+    /// and otherwise in `global`, whatever region the client has.
     ///
     /// # Errors
     ///
     /// Returns an error for streaming requests, which
-    /// [`Self::create_interaction_stream`] takes, or when authentication, the
-    /// HTTP call, or decoding the JSON response fails.
+    /// [`Self::create_interaction_stream`] takes, when a full model name gives
+    /// another project or location, or when authentication, the HTTP call, or
+    /// decoding the JSON response fails.
     pub async fn create_interaction(&self, request: &Value) -> Result<Value> {
         if request.get("stream").and_then(Value::as_bool) == Some(true) {
             return Err(VertexError::configuration(
@@ -124,6 +130,18 @@ impl VertexClient {
     }
 
     async fn post_interaction(&self, request: &Value) -> Result<Response> {
+        let model = request.get("model").and_then(Value::as_str).unwrap_or_default();
+        if model.starts_with("projects/") {
+            let descriptor = ModelDescriptor::parse(model)?;
+            let location = self.interactions_location();
+            let named = self.location_in_project(&descriptor)?;
+            if named.is_some_and(|named| !named.eq_ignore_ascii_case(&location)) {
+                return Err(VertexError::configuration(format!(
+                    "Interactions run in {location}, but the model is {model}. \
+                     Set publisher_locations for google, or pass the short model ID."
+                )));
+            }
+        }
         // Creating an interaction may start a billable job. Send the POST once
         // because the API does not expose an idempotency key for this operation.
         let post = self.http_client().post(self.interactions_url()).json(request);
@@ -131,7 +149,8 @@ impl VertexClient {
     }
 
     fn interaction_url(&self, id: &str, action: Option<&str>) -> Result<Url> {
-        if matches!(id, "" | "." | "..") {
+        // Tabs and line breaks would vanish from the URL.
+        if matches!(id, "" | "." | "..") || id.contains(char::is_control) {
             return Err(VertexError::configuration("Invalid interaction ID"));
         }
         let mut url = Url::parse(&self.interactions_url()).map_err(|err| {
@@ -145,14 +164,21 @@ impl VertexClient {
     }
 
     fn interactions_url(&self) -> String {
-        let configured_location = self.location().to_ascii_lowercase();
-        let location = match configured_location.as_str() {
-            "us" | "eu" => configured_location.as_str(),
-            _ => "global",
-        };
-        let endpoint = self.endpoint_for_location(location);
+        let location = self.interactions_location();
+        let endpoint = self.endpoint_for_location(&location);
         let project = self.project_id();
         format!("{endpoint}/v1beta1/projects/{project}/locations/{location}/interactions")
+    }
+
+    fn interactions_location(&self) -> String {
+        self.publisher_location("google").unwrap_or_else(|| {
+            let location = self.location().to_ascii_lowercase();
+            if is_multi_region(&location) {
+                location
+            } else {
+                "global".to_string()
+            }
+        })
     }
 }
 

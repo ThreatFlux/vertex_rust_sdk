@@ -3,10 +3,11 @@
 
 mod common;
 
-use common::{client, post};
+use common::{client, post, TestAuth};
 use futures_util::TryStreamExt;
 use mockito::{Matcher, Server};
 use serde_json::{json, Value};
+use threatflux_vertex_rust_sdk::{config::Config, VertexClient};
 
 const PATH: &str = "/v1beta1/projects/test-project/locations/global/interactions";
 
@@ -99,4 +100,31 @@ async fn cancels_and_deletes_an_interaction() {
     for mock in [cancel, delete, missing] {
         mock.assert_async().await;
     }
+}
+
+#[tokio::test]
+async fn interactions_stay_in_the_configured_location() {
+    let mut server = Server::new_async().await;
+    let path = PATH.replace("global", "eu");
+    let create = server.mock("POST", path.as_str()).with_body("{}").create_async().await;
+    let config = Config {
+        project_id: "test-project".into(),
+        base_url_override: Some(server.url()),
+        publisher_locations: [("google".to_string(), "eu".to_string())].into(),
+        ..Config::default()
+    };
+    let in_eu =
+        VertexClient::with_config_and_auth_provider(config, Box::new(TestAuth)).await.unwrap();
+    let request = json!({
+        "model": "projects/test-project/locations/eu/publishers/google/models/gemini-3.8-flash",
+        "input": "Hi",
+    });
+    in_eu.create_interaction(&request).await.unwrap();
+    // Without that setting, interactions run in `global`.
+    let error = client(&server).await.create_interaction(&request).await.unwrap_err();
+    assert!(error.to_string().contains("run in global"), "{error}");
+    for id in ["..\n", "\t", ""] {
+        assert!(in_eu.delete_interaction(id).await.is_err(), "{id:?}");
+    }
+    create.assert_async().await;
 }
