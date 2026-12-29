@@ -85,11 +85,8 @@ impl VertexClient {
         url.set_scheme(websocket_scheme)
             .map_err(|()| VertexError::configuration("Invalid Live API endpoint scheme"))?;
         let mut request = url.as_str().into_client_request().map_err(live_error)?;
-        let token = self.get_auth_token().await?;
-        request.headers_mut().insert(
-            http::header::AUTHORIZATION,
-            format!("Bearer {token}").parse().map_err(live_error)?,
-        );
+        let signed = self.authorize(self.http_client().get(context.endpoint)).await?.build()?;
+        request.headers_mut().extend(signed.headers().clone());
         setup.insert("model".to_string(), Value::String(context.resource_path));
 
         timeout(self.request_timeout(), async {

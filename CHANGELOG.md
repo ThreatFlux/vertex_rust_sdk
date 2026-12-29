@@ -163,6 +163,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `cancel_interaction` stops one that runs in the background, and
   `delete_interaction` deletes a stored one.
 
+### Sign-in
+
+- `GOOGLE_APPLICATION_CREDENTIALS` takes user, impersonated and federated
+  credential files as well as service account keys. `CredentialFileAuth` reads
+  them directly. Federation needs a subject token from a file or a URL.
+- **Breaking:** `ApplicationDefaultCredentials` uses the file that
+  `gcloud auth application-default login` writes before it asks the gcloud CLI
+  for a token, as other Google Cloud clients do. The two can be signed in with
+  different accounts.
+- Calls name the quota project of those files, or `GOOGLE_CLOUD_QUOTA_PROJECT`,
+  in `x-goog-user-project`. A custom provider can return one from the new
+  `AuthProvider::quota_project`.
+
 ### Changed
 
 - **Breaking:** public cache and Claude response timestamps now use the SDK's

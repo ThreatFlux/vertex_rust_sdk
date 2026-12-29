@@ -284,7 +284,11 @@ impl VertexClient {
 
     /// Add the credentials to a request.
     pub(crate) async fn authorize(&self, request: RequestBuilder) -> Result<RequestBuilder> {
-        Ok(request.bearer_auth(self.get_auth_token().await?))
+        let request = request.bearer_auth(self.get_auth_token().await?);
+        Ok(match self.auth_provider.quota_project().await {
+            Some(project) => request.header("x-goog-user-project", project),
+            None => request,
+        })
     }
 
     /// Get an authentication token

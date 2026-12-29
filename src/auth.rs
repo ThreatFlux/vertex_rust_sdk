@@ -7,10 +7,17 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::fs;
 use tokio::process::Command;
 use tokio::sync::RwLock;
+
+mod credential_file;
+
+pub use credential_file::CredentialFileAuth;
+
+const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
 /// Authentication provider trait
 #[async_trait]
@@ -20,6 +27,15 @@ pub trait AuthProvider: Send + Sync {
 
     /// Refresh the token if needed
     async fn refresh_if_needed(&self) -> Result<()>;
+
+    /// The project that quota and billing of the calls count against.
+    ///
+    /// The client asks after it has a token, and sends the project as
+    /// `x-goog-user-project`. The default is none, which leaves the choice to
+    /// the credentials.
+    async fn quota_project(&self) -> Option<String> {
+        None
+    }
 }
 
 /// `OAuth2` token response
@@ -29,6 +45,23 @@ struct TokenResponse {
     #[allow(dead_code)]
     token_type: String,
     expires_in: i64,
+    refresh_token: Option<String>,
+}
+
+impl TokenResponse {
+    fn bearer(access_token: String) -> Self {
+        Self {
+            access_token,
+            token_type: "Bearer".to_string(),
+            expires_in: 3600,
+            refresh_token: None,
+        }
+    }
+
+    fn into_cached(self) -> Result<CachedToken> {
+        let expires_at = token_expiration(Timestamp::now(), self.expires_in)?;
+        Ok(CachedToken { access_token: self.access_token, expires_at })
+    }
 }
 
 /// Validate provider-controlled expiry without panicking or replacing a cached token.
@@ -42,6 +75,18 @@ fn token_expiration(now: Timestamp, seconds: i64) -> Result<Timestamp> {
 struct CachedToken {
     access_token: String,
     expires_at: Timestamp,
+}
+
+/// Whether a cached token is missing or about to expire.
+async fn needs_refresh(token: &RwLock<Option<CachedToken>>) -> bool {
+    token.read().await.as_ref().is_none_or(|token| {
+        token.expires_at.duration_since(Timestamp::now()) <= SignedDuration::from_mins(5)
+    })
+}
+
+async fn current_token(token: &RwLock<Option<CachedToken>>) -> Result<String> {
+    let token = token.read().await;
+    token.as_ref().map(|token| token.access_token.clone()).context("No token available")
 }
 
 /// Service account key structure
@@ -127,7 +172,7 @@ impl EnvAuth {
         let claims = Claims {
             iss: self.client_email.clone(),
             sub: self.client_email.clone(),
-            scope: "https://www.googleapis.com/auth/cloud-platform".to_string(),
+            scope: CLOUD_PLATFORM_SCOPE.to_string(),
             aud: "https://oauth2.googleapis.com/token".to_string(),
             exp: exp.as_second(),
             iat: now.as_second(),
@@ -174,33 +219,14 @@ impl EnvAuth {
 impl AuthProvider for EnvAuth {
     async fn get_token(&self) -> Result<String> {
         self.refresh_if_needed().await?;
-
-        let token = self.token.read().await;
-        token
-            .as_ref()
-            .map(|t| t.access_token.clone())
-            .ok_or_else(|| anyhow::anyhow!("No token available"))
+        current_token(&self.token).await
     }
 
     async fn refresh_if_needed(&self) -> Result<()> {
-        let should_refresh = {
-            let token = self.token.read().await;
-            token.as_ref().is_none_or(|t| {
-                let now = Timestamp::now();
-                t.expires_at.duration_since(now) <= SignedDuration::from_mins(5)
-            })
-        };
-
-        if should_refresh {
+        if needs_refresh(&self.token).await {
             let jwt = self.generate_jwt()?;
             let token_response = self.exchange_jwt_for_token(&jwt).await?;
-
-            let expires_at = token_expiration(Timestamp::now(), token_response.expires_in)?;
-            let cached_token =
-                CachedToken { access_token: token_response.access_token, expires_at };
-
-            let mut token = self.token.write().await;
-            *token = Some(cached_token);
+            *self.token.write().await = Some(token_response.into_cached()?);
         }
 
         Ok(())
@@ -246,6 +272,10 @@ impl ServiceAccountAuth {
         Ok(Self { client: Client::new(), key, token: Arc::new(RwLock::new(None)) })
     }
 
+    async fn expires_at(&self) -> Option<Timestamp> {
+        self.token.read().await.as_ref().map(|token| token.expires_at)
+    }
+
     /// Generate JWT token
     ///
     /// # Errors
@@ -259,7 +289,7 @@ impl ServiceAccountAuth {
         let claims = Claims {
             iss: self.key.client_email.clone(),
             sub: self.key.client_email.clone(),
-            scope: "https://www.googleapis.com/auth/cloud-platform".to_string(),
+            scope: CLOUD_PLATFORM_SCOPE.to_string(),
             aud: self.key.token_uri.clone(),
             exp: exp.as_second(),
             iat: now.as_second(),
@@ -303,33 +333,14 @@ impl ServiceAccountAuth {
 impl AuthProvider for ServiceAccountAuth {
     async fn get_token(&self) -> Result<String> {
         self.refresh_if_needed().await?;
-
-        let token = self.token.read().await;
-        token
-            .as_ref()
-            .map(|t| t.access_token.clone())
-            .ok_or_else(|| anyhow::anyhow!("No token available"))
+        current_token(&self.token).await
     }
 
     async fn refresh_if_needed(&self) -> Result<()> {
-        let should_refresh = {
-            let token = self.token.read().await;
-            token.as_ref().is_none_or(|t| {
-                let now = Timestamp::now();
-                t.expires_at.duration_since(now) <= SignedDuration::from_mins(5)
-            })
-        };
-
-        if should_refresh {
+        if needs_refresh(&self.token).await {
             let jwt = self.generate_jwt()?;
             let token_response = self.exchange_jwt_for_token(&jwt).await?;
-
-            let expires_at = token_expiration(Timestamp::now(), token_response.expires_in)?;
-            let cached_token =
-                CachedToken { access_token: token_response.access_token, expires_at };
-
-            let mut token = self.token.write().await;
-            *token = Some(cached_token);
+            *self.token.write().await = Some(token_response.into_cached()?);
         }
 
         Ok(())
@@ -337,8 +348,14 @@ impl AuthProvider for ServiceAccountAuth {
 }
 
 /// Application Default Credentials
+///
+/// Takes the first of these that gives a token: `GOOGLE_ACCESS_TOKEN`, the file
+/// that `gcloud auth application-default login` writes, the account that the
+/// gcloud CLI is signed in with, and the metadata service of Google Cloud.
 pub struct ApplicationDefaultCredentials {
     client: Client,
+    file: Option<CredentialFileAuth>,
+    file_in_use: AtomicBool,
     token: Arc<RwLock<Option<CachedToken>>>,
 }
 
@@ -348,10 +365,20 @@ impl ApplicationDefaultCredentials {
     /// # Errors
     ///
     /// Propagates errors encountered while initializing the HTTP client.
-    // Preserve the established async API even when the implementation is synchronous.
-    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn new() -> Result<Self> {
-        Ok(Self { client: Client::new(), token: Arc::new(RwLock::new(None)) })
+        let mut file = None;
+        if let Some(path) = credential_file::well_known_file().filter(|path| path.is_file()) {
+            match CredentialFileAuth::from_file(path).await {
+                Ok(auth) => file = Some(auth),
+                Err(error) => tracing::warn!("Skipping application default credentials: {error:#}"),
+            }
+        }
+        Ok(Self {
+            client: Client::new(),
+            file,
+            file_in_use: AtomicBool::new(false),
+            token: Arc::new(RwLock::new(None)),
+        })
     }
 
     /// Try to get token from various sources
@@ -359,14 +386,23 @@ impl ApplicationDefaultCredentials {
     /// # Errors
     ///
     /// Returns an error when none of the supported mechanisms produce a token.
-    async fn fetch_token(&self) -> Result<TokenResponse> {
+    async fn fetch_token(&self) -> Result<CachedToken> {
+        self.file_in_use.store(false, Ordering::Relaxed);
+
         // Try environment variable first
         if let Ok(token) = env::var("GOOGLE_ACCESS_TOKEN") {
-            return Ok(TokenResponse {
-                access_token: token,
-                token_type: "Bearer".to_string(),
-                expires_in: 3600,
-            });
+            return TokenResponse::bearer(token).into_cached();
+        }
+
+        // Try the application default credentials that gcloud stored
+        if let Some(file) = &self.file {
+            match file.fetch_token().await {
+                Ok(token) => {
+                    self.file_in_use.store(true, Ordering::Relaxed);
+                    return Ok(token);
+                }
+                Err(error) => tracing::warn!("Application default credentials failed: {error:#}"),
+            }
         }
 
         // Try gcloud auth token
@@ -375,11 +411,7 @@ impl ApplicationDefaultCredentials {
         {
             if output.status.success() {
                 let token = String::from_utf8(output.stdout)?.trim().to_string();
-                return Ok(TokenResponse {
-                    access_token: token,
-                    token_type: "Bearer".to_string(),
-                    expires_in: 3600,
-                });
+                return TokenResponse::bearer(token).into_cached();
             }
         }
 
@@ -397,11 +429,15 @@ impl ApplicationDefaultCredentials {
                 return response
                     .json::<TokenResponse>()
                     .await
-                    .context("Failed to parse metadata token");
+                    .context("Failed to parse metadata token")?
+                    .into_cached();
             }
         }
 
-        anyhow::bail!("No credentials found. Set GOOGLE_ACCESS_TOKEN or use gcloud auth.")
+        anyhow::bail!(
+            "No credentials found. Set GOOGLE_ACCESS_TOKEN or GOOGLE_APPLICATION_CREDENTIALS, \
+             or run gcloud auth application-default login."
+        )
     }
 }
 
@@ -409,35 +445,23 @@ impl ApplicationDefaultCredentials {
 impl AuthProvider for ApplicationDefaultCredentials {
     async fn get_token(&self) -> Result<String> {
         self.refresh_if_needed().await?;
-
-        let token = self.token.read().await;
-        token
-            .as_ref()
-            .map(|t| t.access_token.clone())
-            .ok_or_else(|| anyhow::anyhow!("No token available"))
+        current_token(&self.token).await
     }
 
     async fn refresh_if_needed(&self) -> Result<()> {
-        let should_refresh = {
-            let token = self.token.read().await;
-            token.as_ref().is_none_or(|t| {
-                let now = Timestamp::now();
-                t.expires_at.duration_since(now) <= SignedDuration::from_mins(5)
-            })
-        };
-
-        if should_refresh {
-            let token_response = self.fetch_token().await?;
-
-            let expires_at = token_expiration(Timestamp::now(), token_response.expires_in)?;
-            let cached_token =
-                CachedToken { access_token: token_response.access_token, expires_at };
-
-            let mut token = self.token.write().await;
-            *token = Some(cached_token);
+        if needs_refresh(&self.token).await {
+            let token = self.fetch_token().await?;
+            *self.token.write().await = Some(token);
         }
 
         Ok(())
+    }
+
+    async fn quota_project(&self) -> Option<String> {
+        match &self.file {
+            Some(file) if self.file_in_use.load(Ordering::Relaxed) => file.quota_project().await,
+            _ => credential_file::env_quota_project(),
+        }
     }
 }
 
@@ -456,9 +480,9 @@ pub async fn from_env() -> Result<Box<dyn AuthProvider>> {
         return Ok(Box::new(EnvAuth::new().await?));
     }
 
-    // Try service account key file
-    if let Ok(key_path) = env::var("GOOGLE_APPLICATION_CREDENTIALS") {
-        return Ok(Box::new(ServiceAccountAuth::from_file(key_path).await?));
+    // Try a credential file
+    if let Ok(path) = env::var("GOOGLE_APPLICATION_CREDENTIALS") {
+        return Ok(Box::new(CredentialFileAuth::from_file(path).await?));
     }
 
     // Fall back to ADC
@@ -568,9 +592,12 @@ mod tests {
             "GCP_CLIENT_EMAIL",
             "GCP_CLIENT_ID",
             "GOOGLE_APPLICATION_CREDENTIALS",
+            "GOOGLE_CLOUD_QUOTA_PROJECT",
         ] {
             env::remove_var(key);
         }
+        // Keep the credentials of whoever runs the tests out of them.
+        env::set_var("CLOUDSDK_CONFIG", "/nonexistent");
     }
 
     #[tokio::test]
@@ -587,6 +614,43 @@ mod tests {
         env::set_var("GOOGLE_ACCESS_TOKEN", "token-two");
         let second = adc.get_token().await.unwrap();
         assert_eq!(second, "token-one");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::significant_drop_tightening)]
+    async fn adc_uses_the_file_that_gcloud_wrote() {
+        let _guard = ENV_LOCK.lock().await;
+        reset_env();
+        let mut server = mockito::Server::new_async().await;
+        let refresh = server
+            .mock("POST", "/token")
+            .with_body(r#"{"access_token":"file-token","token_type":"Bearer","expires_in":3599}"#)
+            .create_async()
+            .await;
+        let directory = tempfile::tempdir().unwrap();
+        let file = serde_json::json!({
+            "type": "authorized_user",
+            "client_id": "id",
+            "client_secret": "secret",
+            "refresh_token": "refresh",
+            "quota_project_id": "billing-project",
+            "token_uri": format!("{}/token", server.url()),
+        });
+        let path = directory.path().join("application_default_credentials.json");
+        std::fs::write(path, file.to_string()).unwrap();
+        env::set_var("CLOUDSDK_CONFIG", directory.path());
+
+        let adc = from_env().await.unwrap();
+        assert_eq!(adc.get_token().await.unwrap(), "file-token");
+        assert_eq!(adc.quota_project().await.as_deref(), Some("billing-project"));
+
+        // A token from the environment does not belong to the file's project.
+        env::set_var("GOOGLE_ACCESS_TOKEN", "env-token");
+        let adc = from_env().await.unwrap();
+        assert_eq!(adc.get_token().await.unwrap(), "env-token");
+        assert_eq!(adc.quota_project().await, None);
+        refresh.assert_async().await;
+        reset_env();
     }
 
     #[tokio::test]

@@ -71,7 +71,8 @@ pub use api::interactions::InteractionStream;
 pub use api::live::LiveSession;
 pub use api::models::{ListLocationsResponse, ListModelsResponse, Location, Model, ModelsApi};
 pub use auth::{
-    from_env, ApplicationDefaultCredentials, AuthProvider, EnvAuth, ServiceAccountAuth,
+    from_env, ApplicationDefaultCredentials, AuthProvider, CredentialFileAuth, EnvAuth,
+    ServiceAccountAuth,
 };
 pub use builders::{ContentRequestBuilder, FunctionBuilder, TokenCountBuilder};
 pub use cache::{
