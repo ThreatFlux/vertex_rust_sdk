@@ -172,6 +172,9 @@ impl TuningJob {
 pub struct PreTunedModel {
     /// `projects/{project}/locations/{location}/models/{model}`, with an
     /// optional `@{version}`
+    ///
+    /// The model must be in the client's project. The SDK refuses another project
+    /// ID, and leaves it to the service to check a project number.
     pub tuned_model_name: String,
     /// Checkpoint to start from instead of the default one
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -582,6 +585,7 @@ impl<'a> TuningJobsApi<'a> {
         }
         if let Some(model) = &job.pre_tuned_model {
             let name = ResourceName::parse(&model.tuned_model_name, "models")?;
+            self.client.check_own_project(name.project)?;
             source.location = Some(name.location.to_string());
         }
         Ok(source)

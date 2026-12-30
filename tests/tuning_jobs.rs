@@ -199,6 +199,21 @@ async fn a_tuned_model_is_tuned_further_where_it_is() {
 }
 
 #[tokio::test]
+async fn a_tuned_model_of_another_project_is_refused() {
+    let mut server = Server::new_async().await;
+    let create = server.mock("POST", Matcher::Any).expect(0).create_async().await;
+    let client = client(&server).await;
+    let model = "projects/other-project/locations/europe-west4/models/77";
+    let job = TuningJob::from_tuned_model(PreTunedModel::new(model));
+    let jobs = client.tuning_jobs();
+    for result in [jobs.create(&job).await, jobs.create_in("europe-west4", &job).await] {
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("names other-project"), "{error}");
+    }
+    create.assert_async().await;
+}
+
+#[tokio::test]
 async fn jobs_are_listed_and_cancelled() {
     let mut server = Server::new_async().await;
     let list = server

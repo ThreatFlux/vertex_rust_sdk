@@ -209,13 +209,23 @@ impl VertexClient {
         &self,
         descriptor: &'a ModelDescriptor,
     ) -> Result<Option<&'a str>> {
+        descriptor.project().map_or(Ok(()), |project| self.check_own_project(project))?;
+        Ok(descriptor.location())
+    }
+
+    /// Refuse a model name that gives another project than the client's.
+    ///
+    /// Vertex names a tuned model by its project's number. Only the service can
+    /// tell which project ID a number belongs to.
+    pub(crate) fn check_own_project(&self, named: &str) -> Result<()> {
         let project = self.project_id();
-        match descriptor.project() {
-            Some(other) if other != project => Err(VertexError::configuration(format!(
-                "The call runs in the client's project {project}, but the model names {other}"
-            ))),
-            _ => Ok(descriptor.location()),
+        let is_number = |name: &str| name.bytes().all(|byte| byte.is_ascii_digit());
+        if named == project || is_number(named) != is_number(project) {
+            return Ok(());
         }
+        Err(VertexError::configuration(format!(
+            "The call runs in the client's project {project}, but the model names {named}"
+        )))
     }
 
     fn location_for_model(&self, publisher: &str, model: &str) -> String {
@@ -986,6 +996,21 @@ mod tests {
         assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
         redirect.assert_async().await;
         elsewhere.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn only_a_project_that_is_clearly_another_one_is_refused() {
+        let mut client = build_test_client().await;
+        for (own, named, is_allowed) in [
+            ("my-project", "my-project", true),
+            ("my-project", "987654", true),
+            ("987654", "my-project", true),
+            ("my-project", "other-project", false),
+            ("987654", "123456", false),
+        ] {
+            client.project_id = own.to_string();
+            assert_eq!(client.check_own_project(named).is_ok(), is_allowed, "{own} {named}");
+        }
     }
 
     #[tokio::test]

@@ -380,8 +380,9 @@ impl<'a> BatchJobsApi<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error when the model name is invalid, a Claude job has no
-    /// single region to run in, or the API returns an unsuccessful response.
+    /// Returns an error when the model name is invalid or gives another project, a
+    /// Claude job has no single region to run in, or the API returns an
+    /// unsuccessful response.
     pub async fn create(&self, job: &BatchPredictionJob) -> Result<BatchPredictionJob> {
         let Place { mut location, model, is_named } = self.place(&job.model)?;
         if model.starts_with("publishers/anthropic/") && !is_single_region(&location) {
@@ -402,7 +403,7 @@ impl<'a> BatchJobsApi<'a> {
     /// # Errors
     ///
     /// Returns an error when the model name or location is invalid, when a full
-    /// model name gives another location, when a Claude job is for `global` or a
+    /// model name gives another project or location, when a Claude job is for `global` or a
     /// multi-region, or when the API returns an unsuccessful response.
     pub async fn create_in(
         &self,
@@ -493,6 +494,7 @@ impl<'a> BatchJobsApi<'a> {
         let model = model.trim();
         if model.starts_with("projects/") && !model.contains("/publishers/") {
             let tuned = ResourceName::parse(model, "models")?;
+            self.client.check_own_project(tuned.project)?;
             let location = tuned.location.to_string();
             return Ok(Place { location, model: model.to_string(), is_named: true });
         }

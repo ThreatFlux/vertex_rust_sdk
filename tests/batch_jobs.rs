@@ -192,9 +192,12 @@ async fn a_tuned_model_runs_in_its_own_location() {
     for refused in [
         "projects/987654/locations/europe-west4/endpoints/42",
         "projects/987654/locations/europe-west4/models/42?x=1",
+        "projects/other-project/locations/europe-west4/models/42",
         "",
     ] {
-        assert!(client.batch_jobs().create(&job(refused)).await.is_err(), "{refused}");
+        let job = job(refused);
+        assert!(client.batch_jobs().create(&job).await.is_err(), "{refused}");
+        assert!(client.batch_jobs().create_in("europe-west4", &job).await.is_err(), "{refused}");
     }
     create.assert_async().await;
 }
