@@ -5,6 +5,7 @@ use crate::error::{ApiError, Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
 use crate::model_info::GEMINI_MODELS;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// Model information
 ///
@@ -268,10 +269,12 @@ impl<'a> ModelsApi<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error if fetching a page of the model list fails.
+    /// Returns an error if fetching a page of the model list fails, or if the
+    /// service sends a page token twice, since the list would never end.
     pub async fn get_models_with_features(&self, features: &[&str]) -> Result<Vec<Model>> {
         let mut models = Vec::new();
         let mut page_token: Option<String> = None;
+        let mut seen = HashSet::new();
         loop {
             let page = self.list_models(None, page_token.clone()).await?;
             models.extend(
@@ -279,10 +282,16 @@ impl<'a> ModelsApi<'a> {
                     .into_iter()
                     .filter(|model| features.iter().all(|method| model.supports_method(method))),
             );
-            match page.next_page_token.filter(|token| !token.is_empty()) {
-                Some(next) if page_token.as_ref() != Some(&next) => page_token = Some(next),
-                _ => return Ok(models),
+            let Some(next) = page.next_page_token.filter(|token| !token.is_empty()) else {
+                return Ok(models);
+            };
+            if !seen.insert(next.clone()) {
+                return Err(VertexError::api(
+                    "PAGINATION",
+                    "The model list repeats a page token, so it has no end",
+                ));
             }
+            page_token = Some(next);
         }
     }
 
@@ -423,7 +432,7 @@ mod tests {
     use super::*;
     use crate::{auth::AuthProvider, client::VertexClient, config::Config};
     use async_trait::async_trait;
-    use mockito::{Matcher, Server};
+    use mockito::{Matcher, Mock, Server, ServerGuard};
 
     #[test]
     fn list_models_response_accepts_models_alias() {
@@ -574,6 +583,64 @@ mod tests {
         assert!(models[0].supported_actions.is_some());
         first.assert_async().await;
         second.assert_async().await;
+    }
+
+    /// Mock the pages of the model list: the token that asks for each, and its reply.
+    async fn list_pages(server: &mut ServerGuard, pages: &[(&str, &str)]) -> Vec<Mock> {
+        let mut mocks = Vec::new();
+        for (token, reply) in pages {
+            let query = if token.is_empty() {
+                Matcher::Missing
+            } else {
+                Matcher::Exact(format!("pageToken={token}"))
+            };
+            let mock = server
+                .mock("GET", "/v1beta1/publishers/google/models")
+                .match_query(query)
+                .with_body(reply)
+                .expect(1)
+                .create_async()
+                .await;
+            mocks.push(mock);
+        }
+        mocks
+    }
+
+    #[tokio::test]
+    #[allow(clippy::significant_drop_tightening)]
+    async fn a_repeated_page_token_is_an_error() {
+        let to_a = r#"{"publisherModels": [{"name": "gemini-3.8-flash"}], "nextPageToken": "A"}"#;
+        let to_b = r#"{"publisherModels": [{"name": "gemini-4-neon"}], "nextPageToken": "B"}"#;
+        // The tokens arrive as A, A and as A, B, A.
+        for pages in [vec![("", to_a), ("A", to_a)], vec![("", to_a), ("A", to_b), ("B", to_a)]] {
+            let mut server = Server::new_async().await;
+            let mocks = list_pages(&mut server, &pages).await;
+            let client = client_for_server(&server).await;
+            let error = client.models().get_models_with_features(&[]).await.unwrap_err();
+            assert!(error.to_string().contains("repeats a page token"), "{error}");
+            for mock in mocks {
+                mock.assert_async().await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[allow(clippy::significant_drop_tightening)]
+    async fn an_empty_page_does_not_end_the_list() {
+        let mut server = Server::new_async().await;
+        let last = r#"{"publisherModels": [{"name": "gemini-3.8-flash"}], "nextPageToken": ""}"#;
+        let pages = [
+            ("", r#"{"publisherModels": [], "nextPageToken": "A"}"#),
+            ("A", r#"{"nextPageToken": "B"}"#),
+            ("B", last),
+        ];
+        let mocks = list_pages(&mut server, &pages).await;
+        let client = client_for_server(&server).await;
+        let models = client.models().get_models_with_features(&[]).await.unwrap();
+        assert_eq!(models.len(), 1);
+        for mock in mocks {
+            mock.assert_async().await;
+        }
     }
 
     #[tokio::test]
