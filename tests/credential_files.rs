@@ -339,6 +339,23 @@ async fn concurrent_calls_share_one_refresh() {
     let tokens = futures_util::future::join_all((0..5).map(|_| auth.get_token())).await;
     assert!(tokens.iter().all(|token| token.as_ref().is_ok_and(|token| token == "user-token")));
     refresh.assert_async().await;
+
+    // The same goes for a token that is due for its next refresh at once.
+    refresh.remove_async().await;
+    let short = json!({"access_token": "short", "token_type": "Bearer", "expires_in": 60});
+    let refresh = server
+        .mock("POST", "/token")
+        .with_chunked_body(move |writer| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            writer.write_all(short.to_string().as_bytes())
+        })
+        .expect(1)
+        .create_async()
+        .await;
+    let auth = load(&authorized_user(&server)).await.unwrap();
+    let tokens = futures_util::future::join_all((0..5).map(|_| auth.get_token())).await;
+    assert!(tokens.iter().all(|token| token.as_ref().is_ok_and(|token| token == "short")));
+    refresh.assert_async().await;
 }
 
 #[tokio::test]

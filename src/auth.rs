@@ -9,8 +9,8 @@ use std::env;
 use std::future::Future;
 use std::io::ErrorKind;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 use tokio::fs;
 use tokio::process::Command;
 use tokio::sync::{Mutex, RwLock};
@@ -85,8 +85,10 @@ struct CachedToken {
 #[derive(Default)]
 struct TokenCache {
     token: RwLock<Option<CachedToken>>,
-    /// Held during a renewal. Keeps when the last one failed, and why.
-    renewal: Mutex<Option<(Instant, String)>>,
+    /// Held during a renewal. Keeps why the last one failed.
+    renewal: Mutex<Option<String>>,
+    /// How many renewals have ended, with a token or an error.
+    ended: AtomicU64,
 }
 
 impl TokenCache {
@@ -105,31 +107,39 @@ impl TokenCache {
     }
 
     /// Renew the token with `fetch` when it is missing or about to expire.
+    ///
+    /// Callers that waited for a renewal share its outcome.
     async fn renew(&self, fetch: impl Future<Output = Result<CachedToken>> + Send) -> Result<()> {
         let margin = SignedDuration::from_mins(5);
+        let ended = self.ended.load(Ordering::Acquire);
         if self.outlasts(margin).await {
             return Ok(());
         }
-        let asked = Instant::now();
         let mut failure = self.renewal.lock().await;
-        if self.outlasts(margin).await {
+        let waited = self.ended.load(Ordering::Acquire) != ended;
+        // A new token can last less than the margin. It is good for these calls
+        // all the same, and later ones renew it early.
+        let enough = if waited && failure.is_none() { SignedDuration::ZERO } else { margin };
+        if self.outlasts(enough).await {
             return Ok(());
         }
-        // Whoever waited for a renewal that failed shares its outcome.
-        let shared = failure.as_ref().filter(|(at, _)| *at >= asked);
-        let error = match shared {
-            Some((_, error)) => anyhow::anyhow!(error.clone()),
-            None => match fetch.await {
+        let shared =
+            failure.as_ref().filter(|_| waited).map(|error| anyhow::anyhow!(error.clone()));
+        let error = if let Some(error) = shared {
+            error
+        } else {
+            let result = fetch.await;
+            *failure = result.as_ref().err().map(|error| format!("{error:#}"));
+            let error = match result {
                 Ok(token) => {
-                    *failure = None;
                     *self.token.write().await = Some(token);
-                    return Ok(());
+                    None
                 }
-                Err(error) => {
-                    *failure = Some((Instant::now(), format!("{error:#}")));
-                    error
-                }
-            },
+                error => error.err(),
+            };
+            self.ended.fetch_add(1, Ordering::Release);
+            let Some(error) = error else { return Ok(()) };
+            error
         };
         drop(failure);
         if self.outlasts(SignedDuration::ZERO).await {
@@ -602,6 +612,27 @@ mod tests {
         assert!(error.contains("unexpected reply") && !error.contains("private"), "{error}");
         reply.assert_async().await;
         drop(server);
+    }
+
+    #[tokio::test]
+    async fn callers_share_a_token_that_lasts_less_than_the_margin() {
+        let cache = TokenCache::default();
+        let renewals = AtomicU64::new(0);
+        let renew = || {
+            cache.renew(async {
+                let number = renewals.fetch_add(1, Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let expires_at = token_expiration(Timestamp::now(), 60)?;
+                Ok(CachedToken { access_token: number.to_string(), expires_at })
+            })
+        };
+        for batch in 1..=2 {
+            let results = futures_util::future::join_all((0..5).map(|_| renew())).await;
+            assert!(results.iter().all(Result::is_ok));
+            // A later batch still renews early.
+            assert_eq!(renewals.load(Ordering::Relaxed), batch);
+        }
+        assert_eq!(cache.get().await.unwrap(), "1");
     }
 
     #[tokio::test]
