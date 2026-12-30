@@ -121,7 +121,7 @@ mod tests {
             .with_status(200)
             .with_header("content-type", "text/event-stream")
             .with_body(concat!(
-                "data: {\"choices\":[{\"delta\":{\"content\":\"Hello!\"}}]}\n\n",
+                "\u{FEFF}data: {\"choices\":[{\"delta\":{\"content\":\"Hello!\"}}]}\n\n",
                 "data: [DONE]\n\n"
             ))
             .create_async()

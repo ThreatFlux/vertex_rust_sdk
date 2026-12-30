@@ -139,8 +139,13 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - Events that follow a comment or an empty event at the end of a stream are no
   longer lost.
 - A stream that starts with a byte order mark no longer panics in Interactions and
-  chat completions. All streams use the SDK's own reader, and
+  chat completions. All streams use the SDK's own decoder, and
   `eventsource-stream` is gone (RUSTSEC-2026-0733).
+- A chunk with many short lines is read in one pass, without moving the rest of it
+  for each line.
+- Text in a stream that is not valid UTF-8 is an error instead of replacement
+  characters.
+- **Breaking:** `streaming_support::SseStreamState` has no `buffer` field.
 - A chunk that cannot be parsed is no longer written to the log in full.
 - An error that Vertex sends inside a Gemini stream keeps its status and message.
 

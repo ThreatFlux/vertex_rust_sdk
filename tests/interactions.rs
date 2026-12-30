@@ -189,3 +189,28 @@ async fn an_event_that_is_not_json_does_not_end_the_stream() {
     assert_eq!(events[2].as_ref().unwrap(), &json!({"n": 2}));
     create.assert_async().await;
 }
+
+/// Moving the unread bytes for every blank line would take minutes here.
+#[tokio::test]
+async fn a_long_run_of_blank_lines_does_not_hide_or_delay_events() {
+    let mut server = Server::new_async().await;
+    let create = server
+        .mock("POST", PATH)
+        .with_chunked_body(|writer| {
+            writer.write_all(&b"\n".repeat(4 << 20))?;
+            writer.write_all(b"data: null\r\n\r")?;
+            writer.flush()?;
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            writer.write_all(b"\ndata: {\"n\":1}\n\n")?;
+            writer.write_all(&b"\r\n".repeat(2 << 20))?;
+            writer.write_all(b"data: {\"n\":2}\n\n")
+        })
+        .create_async()
+        .await;
+    let client = client(&server).await;
+    let request = json!({"model": "gemini-3.8-flash", "input": "Hi"});
+    let events: Vec<Value> =
+        client.create_interaction_stream(&request).await.unwrap().try_collect().await.unwrap();
+    assert_eq!(events, [Value::Null, json!({"n": 1}), json!({"n": 2})]);
+    create.assert_async().await;
+}

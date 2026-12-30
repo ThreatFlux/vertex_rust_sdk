@@ -1,8 +1,9 @@
 //! Server-Sent Events (SSE) streaming support
 
+use crate::api::sse;
 use crate::error::{ApiError, Result, VertexError};
 use crate::models::{GenerateContentSegment, StreamingResponse};
-use crate::streaming_support::{SsePayloadParser, SseStreamState};
+use crate::streaming_support::SsePayloadParser;
 use futures_util::future;
 use futures_util::stream::{Stream, StreamExt};
 use reqwest::Response;
@@ -102,28 +103,17 @@ impl SseParser {
     }
 }
 
-/// Reads events as plain JSON, and the `[DONE]` marker as `None`.
-struct JsonSseParser;
-
-impl SsePayloadParser<Option<Result<Value>>> for JsonSseParser {
-    fn parse(&self, payload: &str) -> Result<Option<Option<Result<Value>>>> {
-        match SseParser::data(payload).trim() {
-            "" => Ok(None),
-            "[DONE]" => Ok(Some(None)),
-            // Read as a `Value`, because `Option<Value>` would turn `null` into
-            // the end of the stream. An event that is not JSON is an item of its
-            // own, and does not end the stream either.
-            data => Ok(Some(Some(serde_json::from_str::<Value>(data).map_err(Into::into)))),
-        }
-    }
-}
-
 /// The events of a reply as JSON, up to the `[DONE]` marker.
+///
+/// An event that is not JSON is an error of its own and does not end the stream.
 pub(crate) fn json_events(response: Response) -> Pin<Box<dyn Stream<Item = Result<Value>> + Send>> {
-    let events = SseStreamState::new(Box::pin(response.bytes_stream()), JsonSseParser)
-        .into_events()
-        .take_while(|event| future::ready(!matches!(event, Ok(None))))
-        .filter_map(|event| future::ready(event.unwrap_or_else(|error| Some(Err(error)))));
+    let events = sse::decode(response.bytes_stream())
+        .take_while(|event| future::ready(!matches!(event, Ok(data) if data.trim() == "[DONE]")))
+        .filter(|event| future::ready(!matches!(event, Ok(data) if data.trim().is_empty())))
+        .map(|event| {
+            let data = event.map_err(|error| VertexError::streaming(error.to_string()))?;
+            Ok(serde_json::from_str(&data)?)
+        });
     Box::pin(events)
 }
 

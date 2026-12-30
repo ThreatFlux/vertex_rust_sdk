@@ -11,6 +11,7 @@ pub mod live;
 pub mod models;
 pub mod prediction;
 pub mod publisher_config;
+pub(crate) mod sse;
 pub mod stream;
 pub mod tokens;
 
