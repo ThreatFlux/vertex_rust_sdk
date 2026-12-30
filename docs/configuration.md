@@ -96,9 +96,10 @@ gcloud auth login                       # signs in the gcloud CLI itself
 
 The file is `application_default_credentials.json` in `CLOUDSDK_CONFIG` when that
 is set, and otherwise in `~/.config/gcloud`, or `%APPDATA%\gcloud` on Windows. If
-it is there but cannot be read or used, or gives no token, the call fails. The
-SDK does not go on to the gcloud CLI, which could be signed in with another
-account. Earlier releases ignored the file; see the
+it is there but cannot be read or used, or gives no token, the call fails. A link
+whose target is gone counts as a file that cannot be read. The SDK does not go on
+to the gcloud CLI, which could be signed in with another account. Earlier releases
+ignored the file; see the
 [2.0 migration guide](2.0-migration.md#sign-in-with-gcloud).
 
 ### Quota project

@@ -441,9 +441,9 @@ impl ApplicationDefaultCredentials {
     /// Propagates errors encountered while initializing the HTTP client.
     pub async fn new() -> Result<Self> {
         let file = match credential_file::well_known_file() {
-            Some(path) => match CredentialFileAuth::from_file(path).await {
+            Some(path) => match CredentialFileAuth::from_file(&path).await {
                 // Only a file that is not there leaves the choice to the next source.
-                Err(error) if is_missing(&error) => None,
+                Err(error) if is_missing(&error) && is_absent(&path).await => None,
                 file => Some(file.map_err(|error| format!("{error:#}"))),
             },
             None => None,
@@ -517,7 +517,9 @@ impl ApplicationDefaultCredentials {
 async fn gcloud_token() -> Result<Option<String>> {
     let command = Command::new("gcloud").args(["auth", "print-access-token"]).output().await;
     let output = match command {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound && !has_gcloud().await => {
+            return Ok(None)
+        }
         output => output.context("Failed to run gcloud auth print-access-token")?,
     };
     if output.status.success() {
@@ -532,9 +534,39 @@ async fn gcloud_token() -> Result<Option<String>> {
     bail!("gcloud auth print-access-token failed: {}", error.trim())
 }
 
+/// Whether a gcloud CLI is there that did not start, such as a broken link or a
+/// script without its interpreter.
+async fn has_gcloud() -> bool {
+    // Windows looks for other file names than this one.
+    if cfg!(unix) {
+        for directory in env::split_paths(&env::var_os("PATH").unwrap_or_default()) {
+            if fs::symlink_metadata(directory.join("gcloud")).await.is_ok() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn is_missing(error: &anyhow::Error) -> bool {
     let error = error.root_cause().downcast_ref::<std::io::Error>();
     error.is_some_and(|error| error.kind() == ErrorKind::NotFound)
+}
+
+/// Whether nothing has this path.
+///
+/// Reading through a link whose target is gone, such as an unmounted volume, also
+/// says "not found". That counts as a file, for a link anywhere in the path.
+async fn is_absent(path: &Path) -> bool {
+    for entry in path.ancestors() {
+        match fs::symlink_metadata(entry).await {
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return false,
+            // The path ends in this directory, unless it is a broken link.
+            Ok(_) => return entry != path && fs::metadata(entry).await.is_ok(),
+        }
+    }
+    true
 }
 
 #[async_trait]
@@ -804,44 +836,60 @@ mod tests {
         std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o644)).unwrap();
         let not_executable = gcloud_token().await.map_err(|error| error.to_string());
         std::fs::remove_file(&gcloud).unwrap();
+        std::os::unix::fs::symlink(directory.path().join("unmounted"), &gcloud).unwrap();
+        let broken_link = gcloud_token().await.map_err(|error| error.to_string());
+        std::fs::remove_file(&gcloud).unwrap();
         results.push(gcloud_token().await.map_err(|error| error.to_string()));
         env::set_var("PATH", path);
 
         assert!(results[0].as_ref().unwrap_err().contains("Reauthentication failed"));
         assert!(results[1].is_err());
         assert!(not_executable.unwrap_err().contains("Failed to run gcloud"));
+        assert!(broken_link.unwrap_err().contains("Failed to run gcloud"));
         assert_eq!(results[2..], [Ok(None), Ok(Some("cli-token".to_string())), Ok(None)]);
+    }
+
+    /// Put a gcloud CLI into the directory that is signed in, and leaves a file
+    /// behind when it is asked.
+    #[cfg(unix)]
+    fn write_signed_in_gcloud(directory: &Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let asked = directory.join("asked");
+        let gcloud = directory.join("gcloud");
+        let script = format!("#!/bin/sh\n: > '{}'\necho other-account\n", asked.display());
+        std::fs::write(&gcloud, script).unwrap();
+        std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o755)).unwrap();
+        asked
+    }
+
+    #[cfg(unix)]
+    async fn adc_token_with(configuration: &Path) -> Result<String> {
+        env::set_var("CLOUDSDK_CONFIG", configuration);
+        ApplicationDefaultCredentials::new().await?.get_token().await
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn an_unreadable_file_is_an_error_and_no_other_source_is_asked() {
-        use std::os::unix::fs::PermissionsExt;
-
         let _guard = ENV_LOCK.lock().await;
         reset_env();
         let directory = tempfile::tempdir().unwrap();
-        // A gcloud CLI that is signed in, and tells when it is asked.
-        let asked = directory.path().join("asked");
-        let gcloud = directory.path().join("gcloud");
-        let script = format!("#!/bin/sh\n: > '{}'\necho other-account\n", asked.display());
-        std::fs::write(&gcloud, script).unwrap();
-        std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let asked = write_signed_in_gcloud(directory.path());
         let path = env::var_os("PATH").unwrap_or_default();
         env::set_var("PATH", directory.path());
-        env::set_var("CLOUDSDK_CONFIG", directory.path());
 
         // Without a file, the CLI is the next source.
-        let adc = ApplicationDefaultCredentials::new().await.unwrap();
-        let missing = adc.get_token().await;
-        let asked_without_file = std::fs::remove_file(&asked).is_ok();
-
+        let mut missing = Vec::new();
+        for configuration in [directory.path(), &directory.path().join("no/such/directory")] {
+            let token = adc_token_with(configuration).await;
+            missing.push((token, std::fs::remove_file(&asked).is_ok()));
+        }
         let file = directory.path().join("application_default_credentials.json");
         std::fs::create_dir(&file).unwrap();
-        let adc = ApplicationDefaultCredentials::new().await.unwrap();
-        let unreadable = adc.get_token().await;
+        let unreadable = adc_token_with(directory.path()).await;
         // The same goes for a configuration directory that is a file.
-        env::set_var("CLOUDSDK_CONFIG", &gcloud);
+        env::set_var("CLOUDSDK_CONFIG", directory.path().join("gcloud"));
         let adc = ApplicationDefaultCredentials::new().await.unwrap();
         let not_a_directory = adc.get_token().await;
         env::set_var("GOOGLE_ACCESS_TOKEN", "env-token");
@@ -849,13 +897,47 @@ mod tests {
         env::set_var("PATH", path);
         reset_env();
 
-        assert_eq!(missing.unwrap(), "other-account");
-        assert!(asked_without_file);
+        for (token, was_asked) in missing {
+            assert_eq!(token.unwrap(), "other-account");
+            assert!(was_asked);
+        }
         let error = format!("{:#}", unreadable.unwrap_err());
         assert!(error.contains("application_default_credentials.json"), "{error}");
         assert!(not_a_directory.is_err());
         assert!(!asked.exists(), "the gcloud CLI was asked");
         assert_eq!(explicit.unwrap(), "env-token");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_to_a_missing_file_does_not_switch_the_account() {
+        use std::os::unix::fs::symlink;
+
+        let _guard = ENV_LOCK.lock().await;
+        reset_env();
+        let directory = tempfile::tempdir().unwrap();
+        let asked = write_signed_in_gcloud(directory.path());
+        // Links to a volume that is not mounted, as the file or as its directory.
+        let volume = directory.path().join("unmounted");
+        let file = directory.path().join("application_default_credentials.json");
+        symlink(volume.join("key.json"), file).unwrap();
+        let link = directory.path().join("link");
+        symlink(volume, &link).unwrap();
+
+        let path = env::var_os("PATH").unwrap_or_default();
+        env::set_var("PATH", directory.path());
+        let mut results = Vec::new();
+        for configuration in [directory.path(), &link, &link.join("gcloud")] {
+            results.push(adc_token_with(configuration).await);
+        }
+        env::set_var("PATH", path);
+        reset_env();
+
+        for result in results {
+            let error = format!("{:#}", result.unwrap_err());
+            assert!(error.contains("Failed to read credential file"), "{error}");
+        }
+        assert!(!asked.exists(), "the gcloud CLI was asked");
     }
 
     #[tokio::test]
