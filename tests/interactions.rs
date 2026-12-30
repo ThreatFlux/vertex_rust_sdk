@@ -106,7 +106,15 @@ async fn cancels_and_deletes_an_interaction() {
 async fn interactions_stay_in_the_configured_location() {
     let mut server = Server::new_async().await;
     let path = PATH.replace("global", "eu");
-    let create = server.mock("POST", path.as_str()).with_body("{}").create_async().await;
+    let model = "projects/test-project/locations/eu/publishers/google/models/gemini-3.8-flash";
+    let create = server
+        .mock("POST", path.as_str())
+        .match_body(Matcher::PartialJson(json!({"model": model})))
+        .with_body("{}")
+        .expect(2)
+        .create_async()
+        .await;
+    let elsewhere = server.mock("POST", PATH).expect(0).create_async().await;
     let config = Config {
         project_id: "test-project".into(),
         base_url_override: Some(server.url()),
@@ -115,18 +123,24 @@ async fn interactions_stay_in_the_configured_location() {
     };
     let in_eu =
         VertexClient::with_config_and_auth_provider(config, Box::new(TestAuth)).await.unwrap();
-    let request = json!({
-        "model": "projects/test-project/locations/eu/publishers/google/models/gemini-3.8-flash",
-        "input": "Hi",
-    });
-    in_eu.create_interaction(&request).await.unwrap();
-    // Without that setting, interactions run in `global`.
-    let error = client(&server).await.create_interaction(&request).await.unwrap_err();
-    assert!(error.to_string().contains("run in global"), "{error}");
+    let in_global = client(&server).await;
+    for name in [model.to_string(), format!(" {model}\n")] {
+        let request = json!({"model": name, "input": "Hi"});
+        in_eu.create_interaction(&request).await.unwrap();
+        // Without that setting, interactions run in `global`.
+        let error = in_global.create_interaction(&request).await.unwrap_err();
+        assert!(error.to_string().contains("run in global"), "{error}");
+        let error = in_global.create_interaction_stream(&request).await.err().unwrap();
+        assert!(error.to_string().contains("run in global"), "{error}");
+        let request = json!({"model": name.replace("test-project", "other"), "input": "Hi"});
+        let error = in_eu.create_interaction(&request).await.unwrap_err();
+        assert!(error.to_string().contains("names other"), "{error}");
+    }
     for id in ["..\n", "\t", ""] {
         assert!(in_eu.delete_interaction(id).await.is_err(), "{id:?}");
     }
     create.assert_async().await;
+    elsewhere.assert_async().await;
 }
 
 #[tokio::test]

@@ -557,30 +557,28 @@ impl<'a> TuningJobsApi<'a> {
     /// Returns an error when the name of the model to start from is invalid or
     /// gives another project, or when the API returns an unsuccessful response.
     pub async fn create(&self, job: &TuningJob) -> Result<TuningJob> {
-        let location = match (self.named_location(job)?, &job.base_model) {
-            (Some(named), _) => Some(named),
-            (None, Some(model)) => {
-                self.client.publisher_location(ModelDescriptor::parse(model)?.publisher())
-            }
-            (None, None) => None,
-        };
+        let Source { base_model, publisher, location } = self.source(job)?;
+        let location =
+            location.or_else(|| publisher.and_then(|name| self.client.publisher_location(&name)));
         let location = location.as_deref().unwrap_or_else(|| self.client.location());
-        self.jobs().create(location, job).await
+        self.jobs().create(location, &TuningJob { base_model, ..job.clone() }).await
     }
 
-    /// The location that the job's model names fix.
-    fn named_location(&self, job: &TuningJob) -> Result<Option<String>> {
+    /// Check the names of the models that the job starts from.
+    fn source(&self, job: &TuningJob) -> Result<Source> {
+        let mut source = Source::default();
+        // The name that is checked here is also the one that is sent.
+        if let Some(name) = job.base_model.as_deref().map(str::trim) {
+            let model = ModelDescriptor::parse(name)?;
+            source.location = self.client.location_in_project(&model)?.map(ToString::to_string);
+            source.publisher = Some(model.publisher().to_string());
+            source.base_model = Some(name.to_string());
+        }
         if let Some(model) = &job.pre_tuned_model {
             let name = ResourceName::parse(&model.tuned_model_name, "models")?;
-            return Ok(Some(name.location.to_string()));
+            source.location = Some(name.location.to_string());
         }
-        // Only a full name says more than the model.
-        let base_model = job.base_model.as_deref().filter(|name| name.starts_with("projects/"));
-        let Some(base_model) = base_model else {
-            return Ok(None);
-        };
-        let descriptor = ModelDescriptor::parse(base_model)?;
-        Ok(self.client.location_in_project(&descriptor)?.map(ToString::to_string))
+        Ok(source)
     }
 
     /// Start a tuning job in a given location
@@ -590,17 +588,17 @@ impl<'a> TuningJobsApi<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error when the location is invalid, when the job starts from a
-    /// model whose name gives another location, or when the API returns an
-    /// unsuccessful response.
+    /// Returns an error when the location is invalid, when the name of the model to
+    /// start from is invalid or gives another project or location, or when the API
+    /// returns an unsuccessful response.
     pub async fn create_in(&self, location: &str, job: &TuningJob) -> Result<TuningJob> {
-        let named = self.named_location(job)?;
+        let Source { base_model, location: named, .. } = self.source(job)?;
         if let Some(named) = named.filter(|named| !named.eq_ignore_ascii_case(location)) {
             return Err(VertexError::configuration(format!(
                 "The job is for {location}, but the model is in {named}"
             )));
         }
-        self.jobs().create(location, job).await
+        self.jobs().create(location, &TuningJob { base_model, ..job.clone() }).await
     }
 
     /// Get a job by resource name or ID
@@ -649,4 +647,14 @@ impl<'a> TuningJobsApi<'a> {
     const fn jobs(&self) -> Jobs<'a> {
         Jobs { client: self.client, collection: "tuningJobs" }
     }
+}
+
+/// What the names of the models that a job starts from say.
+#[derive(Default)]
+struct Source {
+    /// The job's base model without surrounding space
+    base_model: Option<String>,
+    publisher: Option<String>,
+    /// Location that a full name gives
+    location: Option<String>,
 }

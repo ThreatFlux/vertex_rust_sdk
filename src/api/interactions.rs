@@ -1,6 +1,6 @@
 //! Gemini Enterprise Agent Platform Interactions API.
 
-use std::pin::Pin;
+use std::{borrow::Cow, pin::Pin};
 
 use futures_util::Stream;
 use reqwest::{Response, Url};
@@ -31,8 +31,8 @@ impl VertexClient {
     /// # Errors
     ///
     /// Returns an error for streaming requests, which
-    /// [`Self::create_interaction_stream`] takes, when a full model name gives
-    /// another project or location, or when authentication, the HTTP call, or
+    /// [`Self::create_interaction_stream`] takes, when the model name is invalid or
+    /// gives another project or location, or when authentication, the HTTP call, or
     /// decoding the JSON response fails.
     pub async fn create_interaction(&self, request: &Value) -> Result<Value> {
         if request.get("stream").and_then(Value::as_bool) == Some(true) {
@@ -56,8 +56,9 @@ impl VertexClient {
     ///
     /// # Errors
     ///
-    /// Returns an error when the body is not a JSON object, or when
-    /// authentication or the HTTP call fails.
+    /// Returns an error when the body is not a JSON object, when the model name is
+    /// invalid or gives another project or location, or when authentication or the
+    /// HTTP call fails.
     pub async fn create_interaction_stream(&self, request: &Value) -> Result<InteractionStream> {
         let mut request = request.clone();
         request
@@ -130,9 +131,11 @@ impl VertexClient {
     }
 
     async fn post_interaction(&self, request: &Value) -> Result<Response> {
-        let model = request.get("model").and_then(Value::as_str).unwrap_or_default();
-        if model.starts_with("projects/") {
-            let descriptor = ModelDescriptor::parse(model)?;
+        let mut request = Cow::Borrowed(request);
+        if let Some(model) = request.get("model").and_then(Value::as_str) {
+            // The name that is checked here is also the one that is sent.
+            let model = model.trim().to_string();
+            let descriptor = ModelDescriptor::parse(&model)?;
             let location = self.interactions_location();
             let named = self.location_in_project(&descriptor)?;
             if named.is_some_and(|named| !named.eq_ignore_ascii_case(&location)) {
@@ -141,10 +144,11 @@ impl VertexClient {
                      Set publisher_locations for google, or pass the short model ID."
                 )));
             }
+            request.to_mut()["model"] = model.into();
         }
         // Creating an interaction may start a billable job. Send the POST once
         // because the API does not expose an idempotency key for this operation.
-        let post = self.http_client().post(self.interactions_url()).json(request);
+        let post = self.http_client().post(self.interactions_url()).json(&*request);
         Ok(self.authorize(post).await?.send().await?)
     }
 
