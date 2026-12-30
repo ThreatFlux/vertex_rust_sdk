@@ -1,6 +1,7 @@
 //! Sign-in with each type of Google Cloud credential file.
 #![allow(clippy::significant_drop_tightening, reason = "The mock server must outlive its requests")]
 
+use jiff::{SignedDuration, Timestamp};
 use mockito::{Matcher, Mock, Server, ServerGuard};
 use serde_json::{json, Value};
 use threatflux_vertex_rust_sdk::config::Config;
@@ -373,6 +374,91 @@ async fn a_failed_sign_in_gives_its_reason() {
     let error = client.cache().list_caches(None, None).await.unwrap_err();
     assert!(error.to_string().contains("invalid_grant"), "{error}");
     refresh.assert_async().await;
+}
+
+/// Replies of a token endpoint that hold no usable token, and why.
+fn unusable_tokens() -> Vec<(Value, &'static str)> {
+    let reply = |token: &str, seconds: i64| {
+        json!({"access_token": token, "token_type": "Bearer", "expires_in": seconds,
+               "refresh_token": " "})
+    };
+    vec![
+        (reply("", 3599), "empty"),
+        (reply(" \n", 3599), "empty"),
+        (reply("two\nlines", 3599), "header"),
+        (reply("late", 0), "expired"),
+        (reply("late", -5), "expired"),
+    ]
+}
+
+#[tokio::test]
+async fn an_unusable_token_is_not_a_sign_in() {
+    let mut server = Server::new_async().await;
+    for (reply, reason) in unusable_tokens() {
+        server.reset();
+        let refresh = token_endpoint(&mut server, user_grant(), &reply).await;
+        let auth = load(&authorized_user(&server)).await.unwrap();
+        let error = auth.get_token().await.unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+        refresh.assert_async().await;
+    }
+}
+
+#[tokio::test]
+async fn an_unusable_token_does_not_replace_a_valid_one() {
+    let mut server = Server::new_async().await;
+    let short = json!({"access_token": "valid", "token_type": "Bearer", "expires_in": 60});
+    let refresh = token_endpoint(&mut server, user_grant(), &short).await;
+    let auth = load(&authorized_user(&server)).await.unwrap();
+    assert_eq!(auth.get_token().await.unwrap(), "valid");
+    refresh.assert_async().await;
+    for (reply, reason) in unusable_tokens() {
+        server.reset();
+        let renewal = token_endpoint(&mut server, user_grant(), &reply).await;
+        assert_eq!(auth.get_token().await.unwrap(), "valid", "{reason}");
+        renewal.assert_async().await;
+    }
+    // The next good reply is taken as usual.
+    server.reset();
+    let renewal = token_endpoint(&mut server, user_grant(), &token("renewed")).await;
+    assert_eq!(auth.get_token().await.unwrap(), "renewed");
+    renewal.assert_async().await;
+}
+
+#[tokio::test]
+async fn an_unusable_impersonated_token_does_not_replace_a_valid_one() {
+    let mut server = Server::new_async().await;
+    let auth = load(&json!({
+        "type": "impersonated_service_account",
+        "service_account_impersonation_url": format!("{}{IMPERSONATE}", server.url()),
+        "source_credentials": authorized_user(&server),
+    }))
+    .await
+    .unwrap();
+    let far = "2999-01-01T00:00:00Z";
+    let soon = (Timestamp::now() + SignedDuration::from_secs(60)).to_string();
+    let past = "2020-01-01T00:00:00Z";
+    for (reply, expire_time, expected) in [
+        ("", far, Err("empty")),
+        ("late", past, Err("expired")),
+        ("valid", soon.as_str(), Ok("valid")),
+        ("", far, Ok("valid")),
+        ("late", past, Ok("valid")),
+    ] {
+        server.reset();
+        token_endpoint(&mut server, user_grant(), &token("user-token")).await;
+        let impersonate = server
+            .mock("POST", IMPERSONATE)
+            .with_body(json!({"accessToken": reply, "expireTime": expire_time}).to_string())
+            .create_async()
+            .await;
+        match (auth.get_token().await, expected) {
+            (Ok(token), Ok(expected)) => assert_eq!(token, expected),
+            (Err(error), Err(reason)) => assert!(error.to_string().contains(reason), "{error}"),
+            (result, expected) => panic!("{result:?} instead of {expected:?}"),
+        }
+        impersonate.assert_async().await;
+    }
 }
 
 #[tokio::test]

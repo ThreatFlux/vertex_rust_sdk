@@ -184,7 +184,7 @@ impl CredentialFileAuth {
                 let access_token = account.get_token().await?;
                 // The key's own provider caches the token and knows its expiry.
                 let expires_at = account.expires_at().await.context("No token available")?;
-                CachedToken { access_token, expires_at }
+                CachedToken::new(access_token, expires_at)?
             }
             Source::Refresh { grant, rotated } => self.refresh_grant(grant, rotated).await?,
             Source::External(federation) => self.exchange_subject_token(federation).await?,
@@ -214,7 +214,8 @@ impl CredentialFileAuth {
         // even when the caller stops waiting, for example after a timeout.
         let renewal = tokio::spawn(async move {
             let mut response: TokenResponse = send(request, "Token refresh").await?;
-            if let Some(refresh_token) = response.refresh_token.take() {
+            let refresh_token = response.refresh_token.take();
+            if let Some(refresh_token) = refresh_token.filter(|token| !token.trim().is_empty()) {
                 *rotated = Some(refresh_token);
             }
             drop(rotated);
@@ -290,7 +291,7 @@ impl CredentialFileAuth {
             "lifetime": format!("{lifetime}s"),
         }));
         let token: ImpersonatedToken = send(request, "Service account impersonation").await?;
-        Ok(CachedToken { access_token: token.access_token, expires_at: token.expire_time })
+        CachedToken::new(token.access_token, token.expire_time)
     }
 }
 

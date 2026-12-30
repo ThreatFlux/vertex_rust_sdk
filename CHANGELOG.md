@@ -238,8 +238,9 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   `gcloud auth application-default login` writes before it asks the gcloud CLI
   for a token, as other Google Cloud clients do. The two can be signed in with
   different accounts, so a file that does not work is an error.
-- Concurrent calls share one token renewal, also of a short-lived token, and a token that is still valid
-  outlives a failed one. Sign-in requests time out after 30 seconds, follow no
+- Concurrent calls share one token renewal, also of a short-lived token, and a
+  token that is still valid outlives a failed one. A reply with an empty or expired
+  token counts as failed. Sign-in requests time out after 30 seconds, follow no
   redirects and use no proxy.
 - A gcloud CLI that is signed in but fails is an error, instead of a silent
   switch to the account of the metadata service.

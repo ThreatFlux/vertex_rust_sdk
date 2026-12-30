@@ -3,7 +3,7 @@ use anyhow::{bail, ensure, Context, Result};
 use async_trait::async_trait;
 use jiff::SignedDuration;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
-use reqwest::{redirect::Policy, Client};
+use reqwest::{header::HeaderValue, redirect::Policy, Client};
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::future::Future;
@@ -64,7 +64,7 @@ impl TokenResponse {
 
     fn into_cached(self) -> Result<CachedToken> {
         let expires_at = token_expiration(Timestamp::now(), self.expires_in)?;
-        Ok(CachedToken { access_token: self.access_token, expires_at })
+        CachedToken::new(self.access_token, expires_at)
     }
 }
 
@@ -79,6 +79,23 @@ fn token_expiration(now: Timestamp, seconds: i64) -> Result<Timestamp> {
 struct CachedToken {
     access_token: String,
     expires_at: Timestamp,
+}
+
+impl CachedToken {
+    /// Accept a token that calls can use, so that no other one replaces a token
+    /// that still works.
+    fn new(access_token: String, expires_at: Timestamp) -> Result<Self> {
+        ensure!(!access_token.trim().is_empty(), "Sign-in returned an empty access token");
+        ensure!(
+            HeaderValue::from_str(&access_token).is_ok(),
+            "Sign-in returned an access token that does not fit in a header"
+        );
+        ensure!(
+            expires_at > Timestamp::now(),
+            "Sign-in returned an access token that has already expired"
+        );
+        Ok(Self { access_token, expires_at })
+    }
 }
 
 /// Keeps a token and lets one caller at a time renew it.
