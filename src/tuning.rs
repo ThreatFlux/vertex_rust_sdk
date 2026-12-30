@@ -35,7 +35,7 @@ use std::collections::HashMap;
 
 /// A tuning job
 ///
-/// A new job needs a model to start from, by [`Self::new`] or
+/// A new job needs one model to start from, by [`Self::new`] or
 /// [`Self::from_tuned_model`], and one tuning spec. The service fills in the
 /// fields from `name` on, and ignores them in a new job.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -554,8 +554,9 @@ impl<'a> TuningJobsApi<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error when the name of the model to start from is invalid or
-    /// gives another project, or when the API returns an unsuccessful response.
+    /// Returns an error when the job names both a base model and a tuned one, when
+    /// the name of the model to start from is invalid or gives another project, or
+    /// when the API returns an unsuccessful response.
     pub async fn create(&self, job: &TuningJob) -> Result<TuningJob> {
         let Source { base_model, publisher, location } = self.source(job)?;
         let location =
@@ -566,6 +567,11 @@ impl<'a> TuningJobsApi<'a> {
 
     /// Check the names of the models that the job starts from.
     fn source(&self, job: &TuningJob) -> Result<Source> {
+        if job.base_model.is_some() && job.pre_tuned_model.is_some() {
+            return Err(VertexError::configuration(
+                "A tuning job starts from either base_model or pre_tuned_model, not both",
+            ));
+        }
         let mut source = Source::default();
         // The name that is checked here is also the one that is sent.
         if let Some(name) = job.base_model.as_deref().map(str::trim) {
@@ -588,9 +594,10 @@ impl<'a> TuningJobsApi<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error when the location is invalid, when the name of the model to
-    /// start from is invalid or gives another project or location, or when the API
-    /// returns an unsuccessful response.
+    /// Returns an error when the location is invalid, when the job names both a base
+    /// model and a tuned one, when the name of the model to start from is invalid or
+    /// gives another project or location, or when the API returns an unsuccessful
+    /// response.
     pub async fn create_in(&self, location: &str, job: &TuningJob) -> Result<TuningJob> {
         let Source { base_model, location: named, .. } = self.source(job)?;
         if let Some(named) = named.filter(|named| !named.eq_ignore_ascii_case(location)) {

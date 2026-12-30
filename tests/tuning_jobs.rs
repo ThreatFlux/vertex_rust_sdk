@@ -9,7 +9,7 @@ use serde_json::json;
 use threatflux_vertex_rust_sdk::{
     config::Config, AdapterSize, GenerateContentRequest, JobState, ListJobsRequest, PreTunedModel,
     PreferenceOptimizationHyperParameters, PreferenceOptimizationSpec, SupervisedHyperParameters,
-    SupervisedTuningSpec, TuningJob, VertexClient,
+    SupervisedTuningSpec, TuningJob, VertexClient, VertexError,
 };
 
 const PARENT: &str = "projects/test-project/locations/us-central1";
@@ -285,6 +285,13 @@ async fn a_full_base_model_name_decides_where_the_job_runs() {
             let error = result.unwrap_err();
             assert!(error.to_string().contains("names other"), "{error}");
         }
+    }
+    let mut both = TuningJob::new(model);
+    both.pre_tuned_model = Some(PreTunedModel::new(format!("{PARENT}/models/77")));
+    for result in [jobs.create(&both).await, jobs.create_in("us-central1", &both).await] {
+        let error = result.unwrap_err();
+        assert!(matches!(error, VertexError::Configuration { .. }), "{error}");
+        assert!(error.to_string().contains("not both"), "{error}");
     }
     create.assert_async().await;
     elsewhere.assert_async().await;
