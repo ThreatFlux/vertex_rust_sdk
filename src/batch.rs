@@ -494,7 +494,7 @@ impl<'a> BatchJobsApi<'a> {
         let model = model.trim();
         if model.starts_with("projects/") && !model.contains("/publishers/") {
             let tuned = ResourceName::parse(model, "models")?;
-            self.client.check_own_project(tuned.project)?;
+            self.client.check_registry_project(tuned.project)?;
             let location = tuned.location.to_string();
             return Ok(Place { location, model: model.to_string(), is_named: true });
         }

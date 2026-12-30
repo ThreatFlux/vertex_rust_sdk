@@ -205,27 +205,38 @@ impl VertexClient {
 
     /// The location that a full model name fixes, for calls that start work in
     /// the client's own project.
+    ///
+    /// The name must give the project as the client does. A request may leave the
+    /// project out, so the service could not notice a number of another project.
     pub(crate) fn location_in_project<'a>(
         &self,
         descriptor: &'a ModelDescriptor,
     ) -> Result<Option<&'a str>> {
-        descriptor.project().map_or(Ok(()), |project| self.check_own_project(project))?;
-        Ok(descriptor.location())
+        match descriptor.project() {
+            Some(other) if other != self.project_id() => Err(self.other_project(other)),
+            _ => Ok(descriptor.location()),
+        }
     }
 
-    /// Refuse a model name that gives another project than the client's.
+    /// Refuse the registry name of a tuned model when its project is clearly not
+    /// the client's.
     ///
-    /// Vertex names a tuned model by its project's number. Only the service can
-    /// tell which project ID a number belongs to.
-    pub(crate) fn check_own_project(&self, named: &str) -> Result<()> {
+    /// Vertex writes these names with the project's number, which only the service
+    /// can match with a project ID. So the request has to send the full name.
+    pub(crate) fn check_registry_project(&self, named: &str) -> Result<()> {
         let project = self.project_id();
         let is_number = |name: &str| name.bytes().all(|byte| byte.is_ascii_digit());
         if named == project || is_number(named) != is_number(project) {
             return Ok(());
         }
-        Err(VertexError::configuration(format!(
-            "The call runs in the client's project {project}, but the model names {named}"
-        )))
+        Err(self.other_project(named))
+    }
+
+    fn other_project(&self, named: &str) -> VertexError {
+        VertexError::configuration(format!(
+            "The call runs in the client's project {}, but the model names {named}",
+            self.project_id()
+        ))
     }
 
     fn location_for_model(&self, publisher: &str, model: &str) -> String {
@@ -999,7 +1010,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_project_that_is_clearly_another_one_is_refused() {
+    async fn a_tuned_model_may_name_its_project_by_number() {
         let mut client = build_test_client().await;
         for (own, named, is_allowed) in [
             ("my-project", "my-project", true),
@@ -1009,7 +1020,7 @@ mod tests {
             ("987654", "123456", false),
         ] {
             client.project_id = own.to_string();
-            assert_eq!(client.check_own_project(named).is_ok(), is_allowed, "{own} {named}");
+            assert_eq!(client.check_registry_project(named).is_ok(), is_allowed, "{own} {named}");
         }
     }
 

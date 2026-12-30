@@ -170,9 +170,15 @@ async fn a_job_does_not_leave_the_location_that_somebody_chose() {
     let gemini = "projects/test-project/locations/europe-west4/publishers/google/models/gemini-9";
     let error = client.batch_jobs().create_in("us-central1", &job(gemini)).await.unwrap_err();
     assert!(error.to_string().contains("europe-west4"), "{error}");
-    let other = "projects/other/locations/eu/publishers/google/models/gemini-9";
-    let error = client.batch_jobs().create(&job(other)).await.unwrap_err();
-    assert!(error.to_string().contains("names other"), "{error}");
+    // The request leaves out the project, so the service could not check a number.
+    for other in ["other", "987654321"] {
+        let job = job(&gemini.replace("test-project", other));
+        let jobs = client.batch_jobs();
+        for result in [jobs.create(&job).await, jobs.create_in("europe-west4", &job).await] {
+            let error = result.unwrap_err();
+            assert!(error.to_string().contains(&format!("names {other}")), "{error}");
+        }
+    }
     any.assert_async().await;
 }
 

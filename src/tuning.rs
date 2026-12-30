@@ -585,7 +585,7 @@ impl<'a> TuningJobsApi<'a> {
         }
         if let Some(model) = &job.pre_tuned_model {
             let name = ResourceName::parse(&model.tuned_model_name, "models")?;
-            self.client.check_own_project(name.project)?;
+            self.client.check_registry_project(name.project)?;
             source.location = Some(name.location.to_string());
         }
         Ok(source)
