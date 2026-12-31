@@ -289,22 +289,28 @@ fn other_fields_of_blocks_and_tools_survive_a_round_trip() {
     }
 
     // A new field further down counts too.
+    for new in [json!(1), Value::Null] {
+        nested_fields_survive_a_round_trip(&new);
+    }
+}
+
+fn nested_fields_survive_a_round_trip(new: &Value) {
     for block in [
         json!({"type": "image", "source": {
-            "type": "base64", "media_type": "image/png", "data": "iVBORw0=", "future": 1}}),
+            "type": "base64", "media_type": "image/png", "data": "iVBORw0=", "future": new}}),
         json!({"type": "text", "text": "Green", "citations": [{
             "type": "char_location", "cited_text": "Green", "document_index": 0,
-            "document_title": null, "start_char_index": 0, "end_char_index": 5, "future": 1}]}),
+            "document_title": null, "start_char_index": 0, "end_char_index": 5, "future": new}]}),
         json!({"type": "web_search_tool_result", "tool_use_id": "s1", "content": [{
             "type": "web_search_result", "url": "https://example.com", "title": "E",
-            "future": 1}]}),
+            "future": new}]}),
     ] {
         assert_eq!(reread::<ContentBlock>(&block), block);
         let read: ContentBlock = serde_json::from_value(block).unwrap();
         assert!(!matches!(read.typed().as_ref(), ContentBlock::Other(_)));
     }
     let tool = json!({"type": "web_search_20250305", "name": "web_search",
-        "user_location": {"type": "approximate", "city": "Paris", "future": 1}});
+        "user_location": {"type": "approximate", "city": "Paris", "future": new}});
     assert_eq!(reread::<RequestTool>(&tool), tool);
 }
 
@@ -314,6 +320,13 @@ fn ordinary_reply_blocks_keep_their_variants() {
         json!({"type": "text", "text": "Hi", "citations": null}),
         json!({"type": "text", "text": "", "citations": []}),
         json!({"type": "thinking", "thinking": "", "signature": null}),
+        json!({"type": "text", "text": "Green", "citations": [{
+            "type": "char_location", "cited_text": "Green", "document_index": 0,
+            "document_title": null, "file_id": null, "start_char_index": 0,
+            "end_char_index": 5}]}),
+        json!({"type": "web_search_tool_result", "tool_use_id": "s1", "content": [{
+            "type": "web_search_result", "url": "https://example.com", "title": "E",
+            "encrypted_content": "x", "page_age": null}]}),
         json!({"type": "tool_use", "id": "t1", "name": "f", "input": {},
             "caller": {"type": "direct"}}),
     ] {

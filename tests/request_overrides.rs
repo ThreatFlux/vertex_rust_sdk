@@ -137,6 +137,32 @@ async fn model_rules_apply_next_to_unfamiliar_options() {
     mock.assert_async().await;
 }
 
+#[tokio::test]
+async fn a_null_override_takes_a_typed_value_away() {
+    let mut server = Server::new_async().await;
+    let contents = json!([{"role": "user", "parts": [{"text": "Hi"}]}]);
+    let two = GenerationConfig { candidate_count: Some(2), ..GenerationConfig::default() };
+    let null = || Value::Null;
+    let nulls = json!({"contents": contents, "generationConfig": null, "tools": null});
+    let count_null = json!({"contents": contents, "generationConfig": {}, "tools": null});
+    let new = || GenerateContentRequest::new("Hi").with_tools(vec![Tool::google_search()]);
+    for (request, body) in [
+        (new().with_generation_config(two.clone()).with_extra("generationConfig", null()), nulls),
+        (
+            new().with_generation_config(
+                GenerationConfig { candidate_count: Some(2), ..GenerationConfig::model_defaults() }
+                    .with_extra("candidateCount", null()),
+            ),
+            count_null,
+        ),
+    ] {
+        let mock = generate(&mut server, "gemini-3.8-flash", body, answer()).await;
+        let request = request.with_extra("tools", null());
+        client(&server).await.generate_content("gemini-3.8-flash", &request).await.unwrap();
+        mock.assert_async().await;
+    }
+}
+
 #[test]
 fn debug_output_shows_only_the_names_of_overrides() {
     const KEY: &str = "synthetic-value-for-tests";

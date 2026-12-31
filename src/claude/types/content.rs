@@ -72,7 +72,8 @@ impl<'de> Deserialize<'de> for ContentBlock {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let block = Value::deserialize(deserializer)?;
         let typed = Self::deserialize(&block).map_err(serde::de::Error::custom)?;
-        Ok(if typed.says_all_of(&block) { typed } else { Self::Other(block) })
+        let written = serde_json::to_value(&typed).map_err(serde::de::Error::custom)?;
+        Ok(if keeps(&written, &block, says_nothing) { typed } else { Self::Other(block) })
     }
 }
 
@@ -116,18 +117,6 @@ impl ContentBlock {
         }
     }
 
-    /// Whether this form of a block has everything that its JSON says.
-    fn says_all_of(&self, block: &Value) -> bool {
-        let written = serde_json::to_value(self).unwrap_or_default();
-        block.as_object().is_none_or(|fields| {
-            fields.iter().all(|(name, value)| {
-                written
-                    .get(name)
-                    .map_or_else(|| says_nothing(name, value), |written| keeps(written, value))
-            })
-        })
-    }
-
     /// Extract text content if present.
     #[must_use]
     pub fn as_text(&self) -> Option<&str> {
@@ -163,12 +152,15 @@ impl ContentBlock {
     }
 }
 
-/// Whether an option of a block means the same as leaving it out.
+/// Whether a field of a block, or of something in it, means the same as leaving
+/// it out.
 fn says_nothing(name: &str, value: &Value) -> bool {
     match name {
-        "input" | "is_error" | "signature" | "toolset_name" => value.is_null(),
         "citations" => value.is_null() || *value == json!([]),
         "caller" => value.is_null() || *value == json!({"type": "direct"}),
+        // Options that replies have as null.
+        "input" | "is_error" | "signature" | "toolset_name" | "document_title" | "file_id"
+        | "title" | "encrypted_content" | "page_age" => value.is_null(),
         _ => false,
     }
 }

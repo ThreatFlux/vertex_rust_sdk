@@ -9,11 +9,12 @@ use std::{
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use std::sync::LazyLock;
 use threatflux_vertex_rust_sdk::{
     models::GenerateContentResponse,
     types::{Candidate, Content, UsageMetadata},
 };
+
+use crate::commands::command_tests::ENV_LOCK;
 
 use super::{
     cases,
@@ -23,11 +24,9 @@ use super::{
     runner::{run_system_suite, Sleeper},
 };
 
-static ENV_GUARD: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
-
 #[test]
 fn config_defaults_without_env() {
-    let _guard = ENV_GUARD.lock().unwrap();
+    let _guard = ENV_LOCK.blocking_lock();
     clear_test_env();
 
     let config = SystemTestConfig::from_env();
@@ -37,7 +36,7 @@ fn config_defaults_without_env() {
 
 #[test]
 fn config_reads_env_overrides() {
-    let _guard = ENV_GUARD.lock().unwrap();
+    let _guard = ENV_LOCK.blocking_lock();
     clear_test_env();
     std::env::set_var("VERTEX_TEST_FAST", "1");
     std::env::set_var("VERTEX_TEST_CASE_LIMIT", "2");

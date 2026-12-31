@@ -87,12 +87,15 @@ impl fmt::Debug for FieldNames<'_> {
 /// The typed form of a value, unless that form would lose something.
 pub fn fitting<T: DeserializeOwned + Serialize>(value: &Value) -> Option<T> {
     let typed = T::deserialize(value).ok()?;
-    keeps(&serde_json::to_value(&typed).ok()?, value).then_some(typed)
+    keeps(&serde_json::to_value(&typed).ok()?, value, |_, _| false).then_some(typed)
 }
 
-/// Whether `written` says the same as `original`. Empty fields say nothing, and
-/// typed numbers can have fewer digits.
-pub fn keeps(written: &Value, original: &Value) -> bool {
+/// Whether `written` says the same as `original`.
+///
+/// `can_go` tells which fields of the original mean the same when they are left
+/// out. Empty fields that are only in `written` say nothing, and typed numbers can
+/// have fewer digits.
+pub fn keeps(written: &Value, original: &Value, can_go: fn(&str, &Value) -> bool) -> bool {
     match (written, original) {
         (Value::Object(written), Value::Object(original)) => {
             let says_nothing = |value: &Value| match value {
@@ -103,14 +106,19 @@ pub fn keeps(written: &Value, original: &Value) -> bool {
                 _ => false,
             };
             original.iter().all(|(name, value)| {
-                written.get(name).map_or_else(|| value.is_null(), |written| keeps(written, value))
+                written
+                    .get(name)
+                    .map_or_else(|| can_go(name, value), |written| keeps(written, value, can_go))
             }) && written
                 .iter()
                 .all(|(name, value)| original.contains_key(name) || says_nothing(value))
         }
         (Value::Array(written), Value::Array(original)) => {
             written.len() == original.len()
-                && written.iter().zip(original).all(|(written, original)| keeps(written, original))
+                && written
+                    .iter()
+                    .zip(original)
+                    .all(|(written, original)| keeps(written, original, can_go))
         }
         (Value::Number(number), Value::Number(other)) if number.is_f64() => {
             number.as_f64().zip(other.as_f64()).is_some_and(|(number, other)| {
@@ -130,11 +138,12 @@ mod tests {
     #[test]
     fn a_value_fits_when_nothing_of_it_is_lost() {
         assert!(fitting::<Vec<Content>>(&json!([{"parts": [{"text": "Hi"}]}])).is_some());
-        assert!(fitting::<GenerationConfig>(&json!({"temperature": 0.7, "topK": null})).is_some());
+        assert!(fitting::<GenerationConfig>(&json!({"temperature": 0.7})).is_some());
         assert!(fitting::<Option<String>>(&json!(null)).is_some());
 
         assert!(fitting::<Vec<Content>>(&json!([{"parts": [], "new": 1}])).is_none());
         assert!(fitting::<Vec<Tool>>(&json!([{"googleSearch": {"newOption": true}}])).is_none());
+        assert!(fitting::<Vec<Content>>(&json!([{"parts": [], "new": null}])).is_none());
         assert!(fitting::<Vec<Content>>(&json!("Hi")).is_none());
     }
 }

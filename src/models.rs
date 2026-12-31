@@ -9,6 +9,7 @@ use crate::types::{
 use crate::unique_fields::{debug_without_values, fitting, settle_fields, unique_fields};
 use crate::Timestamp;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -292,16 +293,25 @@ impl GenerateContentRequest {
             "outputConfig" => output_config,
         });
         // These two types can hold JSON that they do not know, so they always fit.
-        if let Some(serde_json::Value::Array(tools)) = request.extra.get("tools") {
+        // An override of another shape is sent as it is, and the typed value is not.
+        if let Some(tools) = request.extra.remove("tools") {
             let tool = |json| fitting(json).unwrap_or_else(|| Tool::Other(json.clone()));
-            request.tools = Some(tools.iter().map(tool).collect());
-            request.extra.remove("tools");
+            request.tools = tools.as_array().map(|tools| tools.iter().map(tool).collect());
+            if request.tools.is_none() {
+                request.extra.insert("tools".to_string(), tools);
+            }
         }
-        if let Some(serde_json::Value::Object(options)) = request.extra.get("generationConfig") {
-            let extra = options.clone().into_iter().collect();
-            request.generation_config =
-                Some(GenerationConfig { extra, ..GenerationConfig::model_defaults() });
-            request.extra.remove("generationConfig");
+        match request.extra.remove("generationConfig") {
+            Some(Value::Object(options)) => {
+                let extra = options.into_iter().collect();
+                request.generation_config =
+                    Some(GenerationConfig { extra, ..GenerationConfig::model_defaults() });
+            }
+            Some(other) => {
+                request.generation_config = None;
+                request.extra.insert("generationConfig".to_string(), other);
+            }
+            None => {}
         }
         if let Some(config) = &mut request.generation_config {
             config.settle();
@@ -312,7 +322,7 @@ impl GenerateContentRequest {
     /// Continue the conversation of a request that is [`Self::effective`].
     pub(crate) fn push_contents(&mut self, contents: impl IntoIterator<Item = Content>) {
         match self.extra.get_mut("contents") {
-            Some(serde_json::Value::Array(conversation)) => {
+            Some(Value::Array(conversation)) => {
                 conversation.extend(contents.into_iter().map(|content| serde_json::json!(content)));
             }
             _ => self.contents.extend(contents),
@@ -359,9 +369,9 @@ pub struct GenerateContentSegment<T> {
 
 impl<'de, T: DeserializeOwned> Deserialize<'de> for GenerateContentSegment<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = serde_json::Value::deserialize(deserializer)?;
+        let value = Value::deserialize(deserializer)?;
         let continuation_token =
-            value.pointer("/candidates/0/continuationToken").and_then(serde_json::Value::as_str);
+            value.pointer("/candidates/0/continuationToken").and_then(Value::as_str);
         let continuation_token = continuation_token.map(str::to_owned);
         let response = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
         Ok(Self { response, continuation_token })
