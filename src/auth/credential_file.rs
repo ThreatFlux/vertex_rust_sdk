@@ -15,7 +15,7 @@ use tokio::fs;
 use tokio::sync::Mutex;
 
 use super::{
-    http_client, AuthProvider, CachedToken, ServiceAccountAuth, TokenCache, TokenResponse,
+    http_client, in_time, AuthProvider, CachedToken, ServiceAccountAuth, TokenCache, TokenResponse,
     CLOUD_PLATFORM_SCOPE,
 };
 use crate::Timestamp;
@@ -251,7 +251,7 @@ impl CredentialFileAuth {
 
     async fn subject_token(&self, source: &CredentialSource) -> Result<String> {
         let content = if let Some(path) = &source.file {
-            fs::read_to_string(path)
+            in_time(fs::read_to_string(path))
                 .await
                 .with_context(|| format!("Failed to read subject token {}", path.display()))?
         } else if let Some(url) = &source.url {

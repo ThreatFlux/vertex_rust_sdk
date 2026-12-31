@@ -84,6 +84,10 @@ HTTP, because Azure's metadata server has no HTTPS. Sign-in requests follow no
 redirects and use no proxy. When one fails, the error gives the HTTP status and a
 standard OAuth error code such as `invalid_grant`, and never the rest of the reply.
 
+Each step of a sign-in, such as a request, the gcloud CLI or reading a subject
+token file, has 30 seconds. After that it counts as failed. When a renewal fails,
+calls keep using the current token until it expires.
+
 ### Local gcloud behavior
 
 gcloud keeps two sign-ins, which can belong to different accounts. Google Cloud

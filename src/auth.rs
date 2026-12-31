@@ -14,6 +14,7 @@ use std::time::Duration;
 use tokio::fs;
 use tokio::process::Command;
 use tokio::sync::{Mutex, RwLock};
+use tokio::time::timeout;
 
 mod credential_file;
 
@@ -167,6 +168,17 @@ impl TokenCache {
     }
 }
 
+/// How long one step of a sign-in may take. Every call waits for them.
+const STEP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Give up on a step that has no deadline of its own.
+async fn in_time<T>(step: impl Future<Output = std::io::Result<T>> + Send) -> std::io::Result<T> {
+    timeout(STEP_TIMEOUT, step).await.unwrap_or_else(|_| {
+        let message = format!("no answer within {} seconds", STEP_TIMEOUT.as_secs());
+        Err(std::io::Error::new(ErrorKind::TimedOut, message))
+    })
+}
+
 /// A client for sign-in requests.
 ///
 /// They cannot hang, since every call waits for them. They follow no redirects,
@@ -174,7 +186,7 @@ impl TokenCache {
 /// proxy, because the metadata service and local addresses have no HTTPS.
 fn http_client() -> Result<Client> {
     Client::builder()
-        .timeout(Duration::from_secs(30))
+        .timeout(STEP_TIMEOUT)
         .redirect(Policy::none())
         .no_proxy()
         .build()
@@ -515,8 +527,10 @@ impl ApplicationDefaultCredentials {
 ///
 /// Any other failure is an error, because the next source may be another account.
 async fn gcloud_token() -> Result<Option<String>> {
-    let command = Command::new("gcloud").args(["auth", "print-access-token"]).output().await;
-    let output = match command {
+    // Giving up on the CLI also ends its process.
+    let mut command = Command::new("gcloud");
+    command.args(["auth", "print-access-token"]).kill_on_drop(true);
+    let output = match in_time(command.output()).await {
         Err(error) if error.kind() == ErrorKind::NotFound && !has_gcloud().await => {
             return Ok(None)
         }
@@ -916,6 +930,79 @@ mod tests {
         let warnings = warnings.0.lock().unwrap().clone();
         assert!(warnings.contains("print-access-token failed (exit status: 3)"), "{warnings}");
         assert!(!warnings.contains("private-marker"), "{warnings}");
+    }
+
+    /// Call three times at once with a gcloud CLI that never answers.
+    ///
+    /// Returns the results, and the process IDs of the CLI.
+    #[cfg(unix)]
+    async fn call_with_a_stalled_gcloud(
+        token: Option<CachedToken>,
+    ) -> (Vec<Result<String>>, Vec<String>) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let gcloud = directory.path().join("gcloud");
+        let pids = directory.path().join("pids");
+        let script = format!("#!/bin/sh\necho $$ >> '{}'\nexec /bin/sleep 600\n", pids.display());
+        std::fs::write(&gcloud, script).unwrap();
+        std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let adc = ApplicationDefaultCredentials::new().await.unwrap();
+        *adc.token.token.write().await = token;
+
+        let path = env::var_os("PATH").unwrap_or_default();
+        env::set_var("PATH", directory.path());
+        let calls = tokio::spawn(async move {
+            futures_util::future::join_all((0..3).map(|_| adc.get_token())).await
+        });
+        let started = || std::fs::read_to_string(&pids).unwrap_or_default();
+        while !started().ends_with('\n') {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // From here on, time jumps to the next deadline.
+        tokio::time::pause();
+        let results = calls.await.unwrap();
+        tokio::time::resume();
+        env::set_var("PATH", path);
+        (results, started().lines().map(ToString::to_string).collect())
+    }
+
+    #[cfg(unix)]
+    async fn has_ended(pid: &str) -> bool {
+        for _ in 0..500 {
+            let mut check = Command::new("/bin/sh");
+            check.args(["-c", "kill -0 \"$0\" 2>/dev/null", pid]);
+            if !check.status().await.unwrap().success() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_gcloud_cli_that_stalls_does_not_block_the_callers() {
+        let _guard = ENV_LOCK.lock().await;
+        reset_env();
+        let expires_at = token_expiration(Timestamp::now(), 60).unwrap();
+        let token = CachedToken::new("old".to_string(), expires_at).unwrap();
+        let (valid, first) = call_with_a_stalled_gcloud(Some(token)).await;
+        let (empty, second) = call_with_a_stalled_gcloud(None).await;
+
+        for result in valid {
+            assert_eq!(result.unwrap(), "old");
+        }
+        for result in empty {
+            // Not the message of the next source.
+            let error = format!("{:#}", result.unwrap_err());
+            assert!(error.contains("Failed to run gcloud"), "{error}");
+            assert!(error.contains("no answer within 30 seconds"), "{error}");
+        }
+        for pids in [first, second] {
+            assert_eq!(pids.len(), 1, "the callers share one run");
+            assert!(has_ended(&pids[0]).await, "the CLI still runs");
+        }
     }
 
     /// Put a gcloud CLI into the directory that is signed in, and leaves a file
