@@ -251,7 +251,8 @@ with `--help` for every option.
 
 | Command | Purpose |
 | --- | --- |
-| `generate`, `stream` | Generate text, with JSON output, a cache, thinking or Google Search |
+| `generate` | Generate text or JSON, with a schema, a cache, thinking or Google Search |
+| `stream` | Generate text and show it as it arrives, with thinking or Google Search |
 | `chat` | Chat in the terminal |
 | `tokens` | Count the tokens of a text |
 | `cache` | Create, list, get, update and delete context caches |
@@ -260,6 +261,21 @@ with `--help` for every option.
 | `system-test`, `structured-test`, `thinking-demo`, `grounding-demo` | Run built-in examples |
 | `config` | Show and check the configuration, or write a starter `.env` file |
 | `test` | Test sign-in and the main calls |
+
+#### Text and JSON
+
+```bash
+vertex generate --json --schema '{"type":"object","properties":{"city":{"type":"string"}}}' "Name a city"
+vertex generate --stream --cache CACHE_ID "Summarize the travel rules"
+vertex stream --thinking-level low --grounding "What changed in Rust this year?"
+```
+
+- `--json`, `--schema` and `--cache` (`-c`) are options of `generate` only. Pass
+  `--schema` together with `--json`.
+- `--thinking`, `--thinking-level`, `--thinking-budget`, `--grounding`,
+  `--system`, `--temperature` and `--max-output-tokens` work with both commands.
+- `generate --stream` shows the text as it arrives too, and accepts a cache. It
+  ignores `--json` and `--schema`.
 
 #### Context caches
 
