@@ -43,7 +43,7 @@ impl VertexClient {
             .ok_or_else(|| VertexError::configuration("Expected a Chat Completions JSON object"))?
             .insert("stream".to_string(), Value::Bool(true));
         let response = self.post_chat_completions(&request).await?;
-        Ok(json_events(response))
+        Ok(json_events(response.bytes_stream()))
     }
 
     async fn post_chat_completions(&self, request: &Value) -> Result<Response> {
@@ -65,12 +65,33 @@ impl VertexClient {
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use futures_util::TryStreamExt;
+    use futures_util::{StreamExt, TryStreamExt};
     use mockito::{Matcher, Server};
     use serde_json::json;
 
     use super::*;
     use crate::{auth::AuthProvider, config::Config};
+
+    #[tokio::test]
+    async fn split_bom_preserves_first_chat_delta() {
+        let raw = bytes::Bytes::from_static(
+            b"\xef\xbb\xbfdata: {\"delta\":\"first\"}\n\ndata: [DONE]\n\n",
+        );
+        for split in [1, 2] {
+            let chunks = [Ok(raw.slice(..split)), Ok(bytes::Bytes::new()), Ok(raw.slice(split..))];
+            let mut events = json_events(futures_util::stream::iter(chunks));
+            assert_eq!(events.next().await.unwrap().unwrap(), json!({"delta":"first"}));
+            assert!(events.next().await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_utf8_ends_chat_after_one_error() {
+        let chunks = [Ok(bytes::Bytes::from_static(b"data: \xff\n\n"))];
+        let mut events = json_events(futures_util::stream::iter(chunks));
+        assert!(events.next().await.unwrap().is_err());
+        assert!(events.next().await.is_none());
+    }
 
     struct TestAuthProvider;
 

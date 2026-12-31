@@ -6,7 +6,6 @@ use crate::models::{GenerateContentSegment, StreamingResponse};
 use crate::streaming_support::SsePayloadParser;
 use futures_util::future;
 use futures_util::stream::{Stream, StreamExt};
-use reqwest::Response;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::pin::Pin;
@@ -106,8 +105,10 @@ impl SseParser {
 /// The events of a reply as JSON, up to the `[DONE]` marker.
 ///
 /// An event that is not JSON is an error of its own and does not end the stream.
-pub(crate) fn json_events(response: Response) -> Pin<Box<dyn Stream<Item = Result<Value>> + Send>> {
-    let events = sse::decode(response.bytes_stream())
+pub(crate) fn json_events<B: AsRef<[u8]> + Send + 'static>(
+    chunks: impl Stream<Item = reqwest::Result<B>> + Send + 'static,
+) -> Pin<Box<dyn Stream<Item = Result<Value>> + Send>> {
+    let events = sse::decode(chunks)
         .take_while(|event| future::ready(!matches!(event, Ok(data) if data.trim() == "[DONE]")))
         .filter(|event| future::ready(!matches!(event, Ok(data) if data.trim().is_empty())))
         .map(|event| {

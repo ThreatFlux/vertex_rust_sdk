@@ -187,7 +187,7 @@ impl VertexClient {
 }
 
 async fn interaction_events(response: Response) -> Result<InteractionStream> {
-    check_interaction(response).await.map(json_events)
+    Ok(json_events(check_interaction(response).await?.bytes_stream()))
 }
 
 async fn decode_interaction(response: Response) -> Result<Value> {
