@@ -8,7 +8,7 @@ use mockito::{Matcher, Mock, Server, ServerGuard};
 use serde_json::{json, Value};
 use threatflux_vertex_rust_sdk::claude::{
     CacheControl, ContentBlock, DocumentSource, ImageSource, Message, MessageRequest, RequestTool,
-    Role, ThinkingConfig, ThinkingEffort, Tool, WebSearchTool,
+    Role, SystemPrompt, ThinkingConfig, ThinkingEffort, Tool, WebSearchTool,
 };
 
 const MODELS: &str = "/v1/projects/test-project/locations/global/publishers/anthropic/models";
@@ -223,4 +223,106 @@ fn stored_blocks_and_tools_keep_their_options() {
         let json = serde_json::to_string(&tool).unwrap();
         assert_eq!(serde_json::from_str::<RequestTool>(&json).unwrap(), tool);
     }
+}
+
+/// Read a block, tool or request from JSON and write it again.
+fn reread<T: serde::Serialize + serde::de::DeserializeOwned>(json: &Value) -> Value {
+    serde_json::to_value(serde_json::from_value::<T>(json.clone()).unwrap()).unwrap()
+}
+
+#[test]
+fn a_raw_system_prompt_wins_in_either_order() {
+    let raw = json!([{"type": "text", "text": "raw", "future": true}]);
+    let blocks = [ContentBlock::text("typed")];
+    for value in [json!("raw"), raw] {
+        let new = MessageRequest::new;
+        for request in [
+            new().with_param("system", value.clone()).system("typed"),
+            new().system("typed").with_param("system", value.clone()),
+            new().with_param("system", value.clone()).system_blocks(&blocks),
+            new().system_blocks(&blocks).with_param("system", value.clone()),
+        ] {
+            let json = serde_json::to_value(&request).unwrap();
+            assert_eq!(json["system"], value);
+            assert_eq!(reread::<MessageRequest>(&json), json);
+        }
+    }
+}
+
+#[test]
+fn the_newest_typed_system_prompt_wins_and_can_be_read_back() {
+    let blocks = vec![ContentBlock::text("Rules").with_cache_control(&CacheControl::ephemeral())];
+    let new = MessageRequest::new;
+    for (request, system) in [
+        (new().system_blocks(&blocks).system("text"), SystemPrompt::from("text")),
+        (new().system("text").system_blocks(&blocks), SystemPrompt::from(blocks.clone())),
+    ] {
+        assert_eq!(request.system, Some(system));
+        let json = serde_json::to_string(&request).unwrap();
+        assert_eq!(serde_json::from_str::<MessageRequest>(&json).unwrap(), request);
+    }
+}
+
+#[test]
+fn other_fields_of_blocks_and_tools_survive_a_round_trip() {
+    let png = ImageSource::base64("image/png", "iVBORw0=");
+    let blocks = [
+        ContentBlock::text("hi"),
+        ContentBlock::Image { source: png },
+        ContentBlock::document(DocumentSource::base64("application/pdf", "JVBERi0=")),
+        ContentBlock::ToolUse { id: "t1".into(), name: "f".into(), input: json!({"a": 1}) },
+        ContentBlock::tool_result("t1", Some("done".into())),
+        ContentBlock::Thinking { thinking: "Hm".into(), signature: Some("sig".into()) },
+        ContentBlock::RedactedThinking { data: "x".into() },
+    ];
+    for block in blocks {
+        let plain = serde_json::to_value(&block).unwrap();
+        assert_eq!(serde_json::from_value::<ContentBlock>(plain).unwrap(), block);
+        for value in [json!(true), json!({"a": [1, null]}), Value::Null] {
+            let changed = block.clone().with_field("future", value);
+            let json = serde_json::to_value(&changed).unwrap();
+            assert_eq!(reread::<ContentBlock>(&json), json);
+            // The kind of the block still shows.
+            let read: ContentBlock = serde_json::from_value(json).unwrap();
+            assert_eq!(read.typed().as_ref(), &block);
+        }
+    }
+
+    // A new field further down counts too.
+    for block in [
+        json!({"type": "image", "source": {
+            "type": "base64", "media_type": "image/png", "data": "iVBORw0=", "future": 1}}),
+        json!({"type": "text", "text": "Green", "citations": [{
+            "type": "char_location", "cited_text": "Green", "document_index": 0,
+            "document_title": null, "start_char_index": 0, "end_char_index": 5, "future": 1}]}),
+        json!({"type": "web_search_tool_result", "tool_use_id": "s1", "content": [{
+            "type": "web_search_result", "url": "https://example.com", "title": "E",
+            "future": 1}]}),
+    ] {
+        assert_eq!(reread::<ContentBlock>(&block), block);
+        let read: ContentBlock = serde_json::from_value(block).unwrap();
+        assert!(!matches!(read.typed().as_ref(), ContentBlock::Other(_)));
+    }
+    let tool = json!({"type": "web_search_20250305", "name": "web_search",
+        "user_location": {"type": "approximate", "city": "Paris", "future": 1}});
+    assert_eq!(reread::<RequestTool>(&tool), tool);
+}
+
+#[test]
+fn ordinary_reply_blocks_keep_their_variants() {
+    for block in [
+        json!({"type": "text", "text": "Hi", "citations": null}),
+        json!({"type": "text", "text": "", "citations": []}),
+        json!({"type": "thinking", "thinking": "", "signature": null}),
+        json!({"type": "tool_use", "id": "t1", "name": "f", "input": {},
+            "caller": {"type": "direct"}}),
+    ] {
+        let read: ContentBlock = serde_json::from_value(block).unwrap();
+        assert!(!matches!(read, ContentBlock::Other(_)), "{read:?}");
+    }
+    let from_code = json!({"type": "tool_use", "id": "t1", "name": "f", "input": {},
+        "caller": {"type": "code_execution_20260120", "tool_id": "s1"}});
+    assert_eq!(reread::<ContentBlock>(&from_code), from_code);
+    let unknown = ContentBlock::Other(json!({"type": "holographic"}));
+    assert_eq!(unknown.typed().as_ref(), &unknown);
 }

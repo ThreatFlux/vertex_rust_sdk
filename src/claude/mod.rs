@@ -7,6 +7,6 @@ mod tools;
 pub mod types;
 
 pub use citations::Citation;
-pub use request_parts::CLAUDE_FAST_MODE_BETA_TAG;
+pub use request_parts::{SystemPrompt, CLAUDE_FAST_MODE_BETA_TAG};
 pub use streaming::ClaudeSseParser;
 pub use types::*;

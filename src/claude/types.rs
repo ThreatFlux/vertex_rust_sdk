@@ -1,3 +1,4 @@
+use super::request_parts::SystemPrompt;
 pub use super::tools::{
     RequestTool, Tool, WebSearchLocationType, WebSearchTool, WebSearchToolType,
     WebSearchUserLocation,
@@ -390,7 +391,7 @@ pub struct MessageRequest {
     pub max_tokens: u32,
     pub messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub system: Option<String>,
+    pub system: Option<SystemPrompt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
     #[serde(rename = "top_p", skip_serializing_if = "Option::is_none")]
@@ -459,10 +460,10 @@ impl MessageRequest {
         self
     }
 
+    /// Set the system prompt as text. Replaces [`Self::system_blocks`].
     #[must_use]
     pub fn system(mut self, system: impl Into<String>) -> Self {
-        self.extra_params.remove("system");
-        self.system = Some(system.into());
+        self.system = Some(SystemPrompt::Text(system.into()));
         self
     }
 

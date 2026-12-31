@@ -81,7 +81,9 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 
 - A content block, stop reason, search error code or stream event that the SDK
   does not know no longer fails the whole reply. It is kept in an `Other`
-  variant. `redacted_thinking` blocks, the `schema_enforcement_failed` stop
+  variant, and so is a block with a field that its variant has no place for.
+  `ContentBlock::typed` gives the variant of such a block without the field.
+  `redacted_thinking` blocks, the `schema_enforcement_failed` stop
   reason and the newer search error codes have their own variants.
 - Read citations of documents and search results, also from streams through
   `ContentBlockDelta::citation`.
@@ -106,6 +108,8 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - `fast_mode` asks for faster output.
 - `enable_citations` sets the option on each document. It set a field of the
   request, which Claude does not have.
+- **Breaking:** `MessageRequest::system` is a `SystemPrompt`, which holds text or
+  blocks.
 - **Breaking:** `RequestTool` is non-exhaustive, and `CacheControl` has a `ttl`
   and implements `Default`.
 

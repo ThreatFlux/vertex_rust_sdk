@@ -92,7 +92,7 @@ pub fn fitting<T: DeserializeOwned + Serialize>(value: &Value) -> Option<T> {
 
 /// Whether `written` says the same as `original`. Empty fields say nothing, and
 /// typed numbers can have fewer digits.
-fn keeps(written: &Value, original: &Value) -> bool {
+pub fn keeps(written: &Value, original: &Value) -> bool {
     match (written, original) {
         (Value::Object(written), Value::Object(original)) => {
             let says_nothing = |value: &Value| match value {

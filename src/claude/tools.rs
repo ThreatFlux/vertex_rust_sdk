@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::unique_fields::fitting;
+
 /// Tool definition for Claude tool use / function calling.
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -187,19 +189,10 @@ pub enum RequestTool {
 impl<'de> Deserialize<'de> for RequestTool {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let tool = Value::deserialize(deserializer)?;
-        // Use a typed variant only when it holds every field.
-        let typed = Tool::deserialize(&tool)
-            .map(Self::Function)
-            .or_else(|_| WebSearchTool::deserialize(&tool).map(Self::WebSearch));
-        Ok(typed
-            .ok()
-            .filter(|typed| {
-                let written = serde_json::to_value(typed).unwrap_or_default();
-                tool.as_object().is_some_and(|fields| {
-                    fields.iter().all(|(name, value)| value.is_null() || !written[name].is_null())
-                })
-            })
-            .unwrap_or(Self::Other(tool)))
+        // Use a typed variant only when it holds everything.
+        let typed =
+            fitting(&tool).map(Self::Function).or_else(|| fitting(&tool).map(Self::WebSearch));
+        Ok(typed.unwrap_or(Self::Other(tool)))
     }
 }
 

@@ -1,13 +1,17 @@
 //! Content of messages: text, media, documents and tool calls.
 
 use crate::claude::citations::{null_as_default, Citation};
+use crate::unique_fields::keeps;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::borrow::Cow;
 
 /// Multimodal content blocks supported by Claude.
 ///
 /// Reading a reply never fails because of a block that this version does not
-/// know, or knows in another shape. Such a block is kept in [`Self::Other`].
+/// know, or knows in another shape. Such a block is kept in [`Self::Other`], and
+/// so is a known block with a field that its variant has no place for. Use
+/// [`Self::typed`] to match on the kind of a block without regard to such fields.
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", remote = "Self")]
@@ -67,15 +71,8 @@ impl Serialize for ContentBlock {
 impl<'de> Deserialize<'de> for ContentBlock {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let block = Value::deserialize(deserializer)?;
-        // A toolset call only makes sense together with the toolset's name, and
-        // a call that came from code only together with its caller.
-        if block.get("toolset_name").is_some_and(|name| !name.is_null())
-            || block["caller"]["type"].as_str().is_some_and(|caller| caller != "direct")
-            || has_request_options(&block)
-        {
-            return Ok(Self::Other(block));
-        }
-        Self::deserialize(block).map_err(serde::de::Error::custom)
+        let typed = Self::deserialize(&block).map_err(serde::de::Error::custom)?;
+        Ok(if typed.says_all_of(&block) { typed } else { Self::Other(block) })
     }
 }
 
@@ -100,6 +97,35 @@ impl ContentBlock {
             content: Some(message.into()),
             is_error: Some(true),
         }
+    }
+
+    /// The block as the variant for its kind, also when it has other fields.
+    ///
+    /// [`Self::Other`] keeps a block with a field that its variant has no place
+    /// for. This gives the variant without that field, for example to match on
+    /// it. A kind of block that this version does not know stays
+    /// [`Self::Other`]. Send the block itself back to Claude, not this form.
+    #[must_use]
+    pub fn typed(&self) -> Cow<'_, Self> {
+        match self {
+            Self::Other(block) => match Self::deserialize(block) {
+                Ok(Self::Other(_)) | Err(_) => Cow::Borrowed(self),
+                Ok(typed) => Cow::Owned(typed),
+            },
+            typed => Cow::Borrowed(typed),
+        }
+    }
+
+    /// Whether this form of a block has everything that its JSON says.
+    fn says_all_of(&self, block: &Value) -> bool {
+        let written = serde_json::to_value(self).unwrap_or_default();
+        block.as_object().is_none_or(|fields| {
+            fields.iter().all(|(name, value)| {
+                written
+                    .get(name)
+                    .map_or_else(|| says_nothing(name, value), |written| keeps(written, value))
+            })
+        })
     }
 
     /// Extract text content if present.
@@ -137,14 +163,14 @@ impl ContentBlock {
     }
 }
 
-/// Whether a block that was meant for a request has options without a field.
-fn has_request_options(block: &Value) -> bool {
-    let options: &[&str] = if block["type"] == "document" {
-        &["cache_control", "citations", "context", "title"]
-    } else {
-        &["cache_control"]
-    };
-    options.iter().any(|option| block.get(option).is_some_and(|value| !value.is_null()))
+/// Whether an option of a block means the same as leaving it out.
+fn says_nothing(name: &str, value: &Value) -> bool {
+    match name {
+        "input" | "is_error" | "signature" | "toolset_name" => value.is_null(),
+        "citations" => value.is_null() || *value == json!([]),
+        "caller" => value.is_null() || *value == json!({"type": "direct"}),
+        _ => false,
+    }
 }
 
 /// Collection returned from a web search tool invocation.

@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::unique_fields::{debug_without_values, settle_fields};
@@ -11,6 +11,35 @@ use super::types::{CacheControl, ContentBlock, DocumentSource, MessageRequest, R
 
 /// Beta tag that some Claude models need for [`MessageRequest::fast_mode`].
 pub const CLAUDE_FAST_MODE_BETA_TAG: &str = "fast-mode-2026-02-01";
+
+/// System prompt of a [`MessageRequest`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+#[non_exhaustive]
+pub enum SystemPrompt {
+    /// Plain text.
+    Text(String),
+    /// Text blocks, which can have options such as a cache setting.
+    Blocks(Vec<ContentBlock>),
+}
+
+impl From<String> for SystemPrompt {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+
+impl From<&str> for SystemPrompt {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_string())
+    }
+}
+
+impl From<Vec<ContentBlock>> for SystemPrompt {
+    fn from(blocks: Vec<ContentBlock>) -> Self {
+        Self::Blocks(blocks)
+    }
+}
 
 impl ContentBlock {
     /// Create a tool result from content blocks, such as text and images.
@@ -166,12 +195,11 @@ debug_without_values!(
 impl MessageRequest {
     /// Set the system prompt as text blocks, for example to cache part of it.
     ///
-    /// Replaces a prompt set with [`Self::system`]. A request with blocks can be
-    /// sent, but not read back from JSON.
+    /// Replaces a prompt set with [`Self::system`].
     #[must_use]
     pub fn system_blocks(mut self, blocks: &[ContentBlock]) -> Self {
-        self.system = None;
-        self.with_param("system", to_value(blocks))
+        self.system = Some(SystemPrompt::Blocks(blocks.to_vec()));
+        self
     }
 
     /// Ask for faster output at a higher price.

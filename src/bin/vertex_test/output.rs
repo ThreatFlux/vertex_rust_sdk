@@ -12,7 +12,7 @@ pub fn print_claude_blocks(blocks: &[ContentBlock]) {
     let mut citations: Vec<Citation> = Vec::new();
 
     for block in blocks {
-        match block {
+        match block.typed().as_ref() {
             ContentBlock::Text { text, citations: block_citations } => {
                 if !text.trim().is_empty() {
                     text_segments.push(text.clone());
@@ -35,7 +35,7 @@ pub fn print_claude_blocks(blocks: &[ContentBlock]) {
 }
 
 pub fn display_non_text_block(block: &ContentBlock) {
-    match block {
+    match block.typed().as_ref() {
         ContentBlock::ServerToolUse { name, input, .. } => display_server_tool_use(name, input),
         ContentBlock::ToolUse { name, input, .. } => display_custom_tool_use(name, input),
         ContentBlock::ToolResult { tool_use_id, content, is_error } => {
