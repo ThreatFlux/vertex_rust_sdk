@@ -11,7 +11,6 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
-use tokio::fs;
 use tokio::process::Command;
 use tokio::sync::{Mutex, RwLock};
 use tokio::time::timeout;
@@ -22,7 +21,7 @@ mod file_read;
 pub use credential_file::CredentialFileAuth;
 
 use credential_file::{check_universe, parse_error, read_reply, require_https, send};
-use file_read::read_credentials;
+use file_read::{is_in_path, read};
 
 const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
@@ -346,9 +345,8 @@ impl ServiceAccountAuth {
     /// Returns an error when the file cannot be read, the JSON payload is
     /// malformed, or its token address does not use HTTPS.
     pub async fn from_file(path: impl AsRef<Path>) -> Result<Self> {
-        let key_data = read_credentials(path.as_ref())
-            .await
-            .context("Failed to read service account key file")?;
+        let key_data =
+            read(path.as_ref()).await.context("Failed to read service account key file")?;
 
         Self::from_json(&key_data).await
     }
@@ -455,14 +453,9 @@ impl ApplicationDefaultCredentials {
     ///
     /// Propagates errors encountered while initializing the HTTP client.
     pub async fn new() -> Result<Self> {
-        let file = match credential_file::well_known_file() {
-            Some(path) => match CredentialFileAuth::from_well_known_file(&path).await {
-                // Only a file that is not there leaves the choice to the next source.
-                Err(error) if is_missing(&error) && is_absent(&path).await => None,
-                file => Some(file.map_err(|error| format!("{error:#}"))),
-            },
-            None => None,
-        };
+        // Only a file that is not there leaves the choice to the next source.
+        let file = CredentialFileAuth::from_well_known_file().await;
+        let file = file.map(|file| file.map_err(|error| format!("{error:#}")));
         Ok(Self {
             client: http_client()?,
             file,
@@ -533,12 +526,15 @@ async fn gcloud_token() -> Result<Option<String>> {
     // Giving up on the CLI also ends its process.
     let mut command = Command::new("gcloud");
     command.args(["auth", "print-access-token"]).kill_on_drop(true);
-    let output = match in_time(command.output()).await {
-        Err(error) if error.kind() == ErrorKind::NotFound && !has_gcloud().await => {
-            return Ok(None)
+    let mut output = in_time(command.output()).await;
+    if output.as_ref().is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+        match is_in_path("gcloud").await {
+            Ok(false) => return Ok(None),
+            Ok(true) => {}
+            Err(error) => output = Err(error),
         }
-        output => output.context("Failed to run gcloud auth print-access-token")?,
-    };
+    }
+    let output = output.context("Failed to run gcloud auth print-access-token")?;
     if output.status.success() {
         let token = String::from_utf8(output.stdout)?.trim().to_string();
         ensure!(!token.is_empty(), "gcloud auth print-access-token returned no token");
@@ -553,41 +549,6 @@ async fn gcloud_token() -> Result<Option<String>> {
         "gcloud auth print-access-token failed ({}). Run it in a terminal to see why",
         output.status
     )
-}
-
-/// Whether a gcloud CLI is there that did not start, such as a broken link or a
-/// script without its interpreter.
-async fn has_gcloud() -> bool {
-    // Windows looks for other file names than this one.
-    if cfg!(unix) {
-        for directory in env::split_paths(&env::var_os("PATH").unwrap_or_default()) {
-            if fs::symlink_metadata(directory.join("gcloud")).await.is_ok() {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn is_missing(error: &anyhow::Error) -> bool {
-    let error = error.root_cause().downcast_ref::<std::io::Error>();
-    error.is_some_and(|error| error.kind() == ErrorKind::NotFound)
-}
-
-/// Whether nothing has this path.
-///
-/// Reading through a link whose target is gone, such as an unmounted volume, also
-/// says "not found". That counts as a file, for a link anywhere in the path.
-async fn is_absent(path: &Path) -> bool {
-    for entry in path.ancestors() {
-        match fs::symlink_metadata(entry).await {
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(_) => return false,
-            // The path ends in this directory, unless it is a broken link.
-            Ok(_) => return entry != path && fs::metadata(entry).await.is_ok(),
-        }
-    }
-    true
 }
 
 #[async_trait]
@@ -1148,16 +1109,30 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_named_file_that_does_not_answer_is_an_error() {
+    fn a_pipe_as_a_credential_file_leaves_no_reader_behind() {
         let errors = with_a_silent_pipe(|pipe| async move {
-            // Time jumps to the next deadline.
-            tokio::time::pause();
-            let file = CredentialFileAuth::from_file(&pipe).await.err().unwrap();
-            let key = ServiceAccountAuth::from_file(&pipe).await.err().unwrap();
-            [file, key].map(|error| format!("{error:#}"))
+            let mut errors = Vec::new();
+            for _ in 0..3 {
+                errors.push(CredentialFileAuth::from_file(&pipe).await.err().unwrap());
+                errors.push(ServiceAccountAuth::from_file(&pipe).await.err().unwrap());
+            }
+            // A reader that still waits would let this writer finish.
+            let mut writer = Command::new("/bin/sh");
+            writer.args(["-c", "echo > \"$0\""]).arg(&pipe).kill_on_drop(true);
+            let mut writer = writer.spawn().unwrap();
+            assert!(timeout(Duration::from_millis(200), writer.wait()).await.is_err());
+            writer.kill().await.unwrap();
+
+            // A file that takes the place of the pipe is read in full.
+            let file = r#"{"type": "authorized_user", "client_id": "id",
+                           "client_secret": "secret", "refresh_token": "refresh"}"#;
+            std::fs::remove_file(&pipe).unwrap();
+            std::fs::write(&pipe, file).unwrap();
+            CredentialFileAuth::from_file(&pipe).await.unwrap();
+            errors
         });
         for error in errors {
-            assert!(error.contains("no answer within 30 seconds"), "{error}");
+            assert!(format!("{error:#}").contains("not a regular file"), "{error:#}");
         }
     }
 

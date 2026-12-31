@@ -142,20 +142,6 @@ async fn unsupported_files_say_why() {
     assert!(format!("{missing:#}").contains("/nonexistent/key.json"));
 }
 
-/// Such as the pipe of a process substitution in a shell.
-#[cfg(unix)]
-#[tokio::test]
-async fn a_credential_file_can_be_a_pipe() {
-    let directory = tempfile::tempdir().unwrap();
-    let pipe = directory.path().join("credentials");
-    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
-    let writer = pipe.clone();
-    let file = json!({"type": "authorized_user", "client_id": "id", "client_secret": "secret",
-                      "refresh_token": "refresh"});
-    std::thread::spawn(move || std::fs::write(writer, file.to_string()).unwrap());
-    CredentialFileAuth::from_file(&pipe).await.unwrap();
-}
-
 /// Nobody writes to the pipe, so a read would never end.
 #[cfg(unix)]
 #[test]

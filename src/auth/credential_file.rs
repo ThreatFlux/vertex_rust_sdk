@@ -14,9 +14,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use super::file_read::{read_credentials, read_regular_file, DetachedRead};
+use super::file_read::{read, read_if_present, read_regular_file, Detached};
 use super::{
-    http_client, in_time, AuthProvider, CachedToken, ServiceAccountAuth, TokenCache, TokenResponse,
+    http_client, AuthProvider, CachedToken, ServiceAccountAuth, TokenCache, TokenResponse,
     CLOUD_PLATFORM_SCOPE,
 };
 use crate::Timestamp;
@@ -86,7 +86,7 @@ struct ExternalAccount {
 struct CredentialSource {
     file: Option<PathBuf>,
     #[serde(skip)]
-    file_read: DetachedRead,
+    file_read: Detached<String>,
     url: Option<String>,
     #[serde(default)]
     headers: HashMap<String, String>,
@@ -134,14 +134,23 @@ impl CredentialFileAuth {
     /// Returns an error when the file cannot be read, or as
     /// [`Self::from_json`] does.
     pub async fn from_file(path: impl AsRef<Path>) -> Result<Self> {
-        Self::from_content(path.as_ref(), read_credentials(path.as_ref()).await).await
+        Self::from_content(path.as_ref(), read(path.as_ref()).await).await
     }
 
-    /// Read the file that gcloud stores. A pipe in its place is an error.
-    pub(super) async fn from_well_known_file(path: &Path) -> Result<Self> {
-        let file = path.to_path_buf();
-        let read = in_time(DetachedRead::default().run(move || read_regular_file(&file))).await;
-        Self::from_content(path, read).await
+    /// Read the file that gcloud stores, if there is one.
+    pub(super) async fn from_well_known_file() -> Option<Result<Self>> {
+        let (path, home) = well_known_file()?;
+        let file = path.clone();
+        let find = move || {
+            // Service users can have `/dev/null` as home, which holds no files.
+            let no_home = |home: PathBuf| home.metadata().is_ok_and(|home| !home.is_dir());
+            if home.is_some_and(no_home) {
+                return Ok(None);
+            }
+            read_if_present(&file)
+        };
+        let content = Detached::default().run(find).await.transpose()?;
+        Some(Self::from_content(&path, content).await)
     }
 
     async fn from_content(path: &Path, content: io::Result<String>) -> Result<Self> {
@@ -264,7 +273,9 @@ impl CredentialFileAuth {
     async fn subject_token(&self, source: &CredentialSource) -> Result<String> {
         let content = if let Some(path) = &source.file {
             let file = path.clone();
-            in_time(source.file_read.run(move || read_regular_file(&file)))
+            source
+                .file_read
+                .run(move || read_regular_file(&file))
                 .await
                 .with_context(|| format!("Failed to read subject token {}", path.display()))?
         } else if let Some(url) = &source.url {
@@ -506,19 +517,19 @@ pub(super) fn env_quota_project() -> Option<String> {
     env::var("GOOGLE_CLOUD_QUOTA_PROJECT").ok().filter(|project| !project.is_empty())
 }
 
-/// Where gcloud stores application default credentials.
-pub(super) fn well_known_file() -> Option<PathBuf> {
+/// Where gcloud stores application default credentials, and the home directory if
+/// that is where the path comes from.
+fn well_known_file() -> Option<(PathBuf, Option<PathBuf>)> {
+    const NAME: &str = "application_default_credentials.json";
     // gcloud treats an empty variable as unset, too.
     let configured = env::var_os("CLOUDSDK_CONFIG").filter(|directory| !directory.is_empty());
-    let directory = configured.map(PathBuf::from).or_else(|| {
-        if cfg!(windows) {
-            env::var_os("APPDATA").map(|data| PathBuf::from(data).join("gcloud"))
-        } else {
-            // Service users can have `/dev/null` as home, which holds no files.
-            env::home_dir()
-                .filter(|home| home.metadata().map_or(true, |home| home.is_dir()))
-                .map(|home| home.join(".config/gcloud"))
-        }
-    })?;
-    Some(directory.join("application_default_credentials.json"))
+    if let Some(directory) = configured {
+        return Some((PathBuf::from(directory).join(NAME), None));
+    }
+    if cfg!(windows) {
+        let data = PathBuf::from(env::var_os("APPDATA")?);
+        return Some((data.join("gcloud").join(NAME), None));
+    }
+    let home = env::home_dir()?;
+    Some((home.join(".config/gcloud").join(NAME), Some(home)))
 }

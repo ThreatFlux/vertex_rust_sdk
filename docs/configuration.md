@@ -86,8 +86,11 @@ standard OAuth error code such as `invalid_grant`, and never the rest of the rep
 
 Each step of a sign-in, such as a request, the gcloud CLI or reading a file, has
 30 seconds. After that it counts as failed. When a renewal fails, calls keep using
-the current token until it expires. A subject token file and the file that gcloud
-writes have to be regular files or links to one, not pipes.
+the current token until it expires.
+
+A credential file or a subject token file has to be a regular file or a link to one.
+A pipe, such as `<(command)` in a shell, is refused, because nothing can stop a read
+that waits for its writer. Pass the content to `CredentialFileAuth::from_json` instead.
 
 ### Local gcloud behavior
 
