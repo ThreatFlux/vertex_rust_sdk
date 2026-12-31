@@ -333,6 +333,17 @@ fn ordinary_reply_blocks_keep_their_variants() {
         let read: ContentBlock = serde_json::from_value(block).unwrap();
         assert!(!matches!(read, ContentBlock::Other(_)), "{read:?}");
     }
+    // The same options say something new on objects that do not have them.
+    for block in [
+        json!({"type": "text", "text": "Hi", "page_age": null}),
+        json!({"type": "text", "text": "Hi", "signature": null}),
+        json!({"type": "thinking", "thinking": "Hm", "citations": []}),
+        json!({"type": "redacted_thinking", "data": "x", "caller": {"type": "direct"}}),
+        json!({"type": "image", "source": {
+            "type": "base64", "media_type": "image/png", "data": "iVBORw0=", "file_id": null}}),
+    ] {
+        assert_eq!(reread::<ContentBlock>(&block), block);
+    }
     let from_code = json!({"type": "tool_use", "id": "t1", "name": "f", "input": {},
         "caller": {"type": "code_execution_20260120", "tool_id": "s1"}});
     assert_eq!(reread::<ContentBlock>(&from_code), from_code);

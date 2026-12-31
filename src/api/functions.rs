@@ -66,11 +66,8 @@ impl VertexClient {
         model: &str,
         request: &GenerateContentRequest,
     ) -> Result<GenerateContentResponse> {
-        // Ensure we have tools defined
-        let effective = request.effective();
-        if effective.tools.as_ref().is_none_or(Vec::is_empty)
-            && !effective.extra.contains_key("tools")
-        {
+        // An override that is not a list of tools leaves the typed list empty.
+        if request.effective().tools.as_ref().is_none_or(Vec::is_empty) {
             return Err(VertexError::configuration(
                 "No tools defined in request for function calling",
             ));

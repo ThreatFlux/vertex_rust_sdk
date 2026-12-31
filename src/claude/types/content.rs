@@ -3,7 +3,7 @@
 use crate::claude::citations::{null_as_default, Citation};
 use crate::unique_fields::keeps;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::borrow::Cow;
 
 /// Multimodal content blocks supported by Claude.
@@ -152,15 +152,23 @@ impl ContentBlock {
     }
 }
 
-/// Whether a field of a block, or of something in it, means the same as leaving
-/// it out.
-fn says_nothing(name: &str, value: &Value) -> bool {
-    match name {
-        "citations" => value.is_null() || *value == json!([]),
-        "caller" => value.is_null() || *value == json!({"type": "direct"}),
-        // Options that replies have as null.
-        "input" | "is_error" | "signature" | "toolset_name" | "document_title" | "file_id"
-        | "title" | "encrypted_content" | "page_age" => value.is_null(),
+/// Whether a block, or an object in it, means the same without this field.
+fn says_nothing(object: &Map<String, Value>, name: &str, value: &Value) -> bool {
+    let kind = object.get("type").and_then(Value::as_str).unwrap_or_default();
+    match (kind, name) {
+        ("text", "citations") => value.is_null() || *value == json!([]),
+        ("tool_use" | "server_tool_use" | "web_search_tool_result", "caller") => {
+            value.is_null() || *value == json!({"type": "direct"})
+        }
+        // Options that a reply can have as null.
+        ("tool_use", "toolset_name")
+        | ("server_tool_use", "input")
+        | ("thinking", "signature")
+        | ("tool_result", "is_error")
+        | ("web_search_result", "encrypted_content" | "page_age")
+        | ("char_location" | "page_location" | "content_block_location", "file_id") => {
+            value.is_null()
+        }
         _ => false,
     }
 }

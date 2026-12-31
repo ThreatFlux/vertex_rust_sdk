@@ -1,7 +1,7 @@
 //! Types that have a map of other fields next to their own.
 
 use serde::{de::DeserializeOwned, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::fmt;
 
 /// Implement serde's traits for a type whose last field is a flattened map.
@@ -74,7 +74,7 @@ impl<'a> FieldNames<'a> {
     }
 
     pub fn of_json(value: &'a Value) -> Self {
-        Self::of(value.as_object().into_iter().flat_map(serde_json::Map::keys))
+        Self::of(value.as_object().into_iter().flat_map(Map::keys))
     }
 }
 
@@ -87,15 +87,18 @@ impl fmt::Debug for FieldNames<'_> {
 /// The typed form of a value, unless that form would lose something.
 pub fn fitting<T: DeserializeOwned + Serialize>(value: &Value) -> Option<T> {
     let typed = T::deserialize(value).ok()?;
-    keeps(&serde_json::to_value(&typed).ok()?, value, |_, _| false).then_some(typed)
+    keeps(&serde_json::to_value(&typed).ok()?, value, |_, _, _| false).then_some(typed)
 }
+
+/// Whether an object means the same without its field of this name and value.
+type CanGo = fn(&Map<String, Value>, &str, &Value) -> bool;
 
 /// Whether `written` says the same as `original`.
 ///
-/// `can_go` tells which fields of the original mean the same when they are left
-/// out. Empty fields that are only in `written` say nothing, and typed numbers can
+/// `can_go` tells which fields of an object in the original mean the same when they
+/// are left out. Empty fields that are only in `written` say nothing, and typed numbers can
 /// have fewer digits.
-pub fn keeps(written: &Value, original: &Value, can_go: fn(&str, &Value) -> bool) -> bool {
+pub fn keeps(written: &Value, original: &Value, can_go: CanGo) -> bool {
     match (written, original) {
         (Value::Object(written), Value::Object(original)) => {
             let says_nothing = |value: &Value| match value {
@@ -106,9 +109,10 @@ pub fn keeps(written: &Value, original: &Value, can_go: fn(&str, &Value) -> bool
                 _ => false,
             };
             original.iter().all(|(name, value)| {
-                written
-                    .get(name)
-                    .map_or_else(|| can_go(name, value), |written| keeps(written, value, can_go))
+                written.get(name).map_or_else(
+                    || can_go(original, name, value),
+                    |written| keeps(written, value, can_go),
+                )
             }) && written
                 .iter()
                 .all(|(name, value)| original.contains_key(name) || says_nothing(value))

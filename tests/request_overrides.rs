@@ -4,7 +4,7 @@
 mod common;
 
 use common::{client, post};
-use mockito::{Mock, Server, ServerGuard};
+use mockito::{Matcher, Mock, Server, ServerGuard};
 use serde_json::{json, Value};
 use std::convert::Infallible;
 use threatflux_vertex_rust_sdk::claude::{CitationsConfig, MessageRequest, ToolChoice};
@@ -161,6 +161,29 @@ async fn a_null_override_takes_a_typed_value_away() {
         client(&server).await.generate_content("gemini-3.8-flash", &request).await.unwrap();
         mock.assert_async().await;
     }
+}
+
+#[tokio::test]
+async fn function_calls_need_a_list_of_tools_after_overrides() {
+    let mut server = Server::new_async().await;
+    let none = server.mock("POST", Matcher::Any).expect(0).create_async().await;
+    let client = client(&server).await;
+    for tools in [Value::Null, json!([]), json!({}), json!("add")] {
+        let request = GenerateContentRequest::new("Hi")
+            .with_tools(vec![Tool::google_search()])
+            .with_extra("tools", tools);
+        let error = client.generate_with_functions("gemini-3.8-flash", &request).await.unwrap_err();
+        assert!(error.to_string().contains("No tools defined"), "{error}");
+    }
+    none.assert_async().await;
+
+    // Tools that only have a JSON form still count.
+    let tools = json!([{"newTool": {}}]);
+    let body = json!({"contents": [{"role": "user", "parts": [{"text": "Hi"}]}], "tools": tools});
+    let mock = generate(&mut server, "gemini-3.8-flash", body, answer()).await;
+    let request = without_config(GenerateContentRequest::new("Hi")).with_extra("tools", tools);
+    client.generate_with_functions("gemini-3.8-flash", &request).await.unwrap();
+    mock.assert_async().await;
 }
 
 #[test]
