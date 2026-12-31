@@ -402,10 +402,8 @@ fn one_unknown_part_does_not_fail_a_reply() {
     let response: crate::GenerateContentResponse = serde_json::from_value(reply).unwrap();
     let content = &response.candidates[0].content;
     assert!(matches!(&content.parts[4], Part::Other(part) if part["brandNew"]["value"] == 1));
-    assert!(matches!(
-        content.parts[0].payload(),
-        Some(Part::ToolCall { tool_call }) if tool_call.tool_type == "GOOGLE_SEARCH_WEB"
-    ));
+    let tool_call = content.parts[0].as_tool_call().unwrap();
+    assert_eq!(tool_call.tool_type.as_deref(), Some("GOOGLE_SEARCH_WEB"));
     assert_eq!(content.parts[0].thought_signature(), Some("c2ln"));
     assert_eq!(response.text().as_deref(), Some("It is sunny."));
     // The parts can be sent back as they came.

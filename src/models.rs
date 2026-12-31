@@ -450,13 +450,8 @@ impl GenerateContentResponse {
                     .content
                     .parts
                     .iter()
-                    .filter_map(|part| {
-                        if let Some(Part::ExecutableCode { executable_code }) = part.payload() {
-                            Some(executable_code.clone())
-                        } else {
-                            None
-                        }
-                    })
+                    .filter_map(Part::as_executable_code)
+                    .cloned()
                     .collect()
             })
             .unwrap_or_default()
@@ -472,15 +467,8 @@ impl GenerateContentResponse {
                     .content
                     .parts
                     .iter()
-                    .filter_map(|part| {
-                        if let Some(Part::CodeExecutionResult { code_execution_result }) =
-                            part.payload()
-                        {
-                            Some(code_execution_result.clone())
-                        } else {
-                            None
-                        }
-                    })
+                    .filter_map(Part::as_code_execution_result)
+                    .cloned()
                     .collect()
             })
             .unwrap_or_default()
@@ -780,13 +768,8 @@ impl StreamingResponse {
                     .content
                     .parts
                     .iter()
-                    .filter_map(|part| {
-                        if let Some(Part::ExecutableCode { executable_code }) = part.payload() {
-                            Some(executable_code.clone())
-                        } else {
-                            None
-                        }
-                    })
+                    .filter_map(Part::as_executable_code)
+                    .cloned()
                     .collect()
             })
             .unwrap_or_default()
@@ -802,15 +785,8 @@ impl StreamingResponse {
                     .content
                     .parts
                     .iter()
-                    .filter_map(|part| {
-                        if let Some(Part::CodeExecutionResult { code_execution_result }) =
-                            part.payload()
-                        {
-                            Some(code_execution_result.clone())
-                        } else {
-                            None
-                        }
-                    })
+                    .filter_map(Part::as_code_execution_result)
+                    .cloned()
                     .collect()
             })
             .unwrap_or_default()

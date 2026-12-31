@@ -111,3 +111,74 @@ fn debug_output_hides_the_key_of_an_external_search_api() {
     let debug = format!("{tool:?}");
     assert!(debug.contains("apiAuth") && !debug.contains(KEY), "{debug}");
 }
+
+#[test]
+fn tool_records_of_google_go_back_unchanged() {
+    for (name, output) in [("toolCall", "args"), ("toolResponse", "response")] {
+        for record in [
+            json!({"id": "1", "toolType": "NEW", output: {"q": "a"}, "status": {"code": 3}}),
+            json!({"id": "1", "serverField": ["a", 1]}),
+            json!({"toolType": ""}),
+            json!({}),
+        ] {
+            for signature in [None, Some("c2ln")] {
+                let mut json = json!({ name: record });
+                if let Some(signature) = signature {
+                    json["thoughtSignature"] = json!(signature);
+                }
+                let part = part(&json);
+                assert_eq!(part.thought_signature(), signature);
+                let (tool_type, extra) = part.as_tool_call().map_or_else(
+                    || part.as_tool_response().map(|tool| (&tool.tool_type, &tool.extra)).unwrap(),
+                    |tool| (&tool.tool_type, &tool.extra),
+                );
+                assert_eq!(tool_type.as_deref(), record["toolType"].as_str());
+                assert_eq!(extra.get("status"), record.get("status"));
+                assert_eq!(extra.get("serverField"), record.get("serverField"));
+            }
+        }
+    }
+}
+
+#[test]
+fn unfamiliar_fields_of_every_part_go_back_unchanged() {
+    let nested = json!({"new": [1, {"a": null}]});
+    let text = part(&json!({"text": "Hello", "newField": nested}));
+    assert_eq!(text.as_text(), Some("Hello"));
+
+    let call = json!({"id": "7", "name": "add", "args": {"a": 1}, "newField": nested});
+    let call = part(&json!({"functionCall": call, "thoughtSignature": "c2ln"}));
+    assert_eq!(call.as_function_call().unwrap().name, "add");
+    assert_eq!(call.thought_signature(), Some("c2ln"));
+
+    let response = json!({"name": "add", "response": {"sum": 3}, "parts": [nested]});
+    let response = part(&json!({ "functionResponse": response }));
+    assert_eq!(response.as_function_response().unwrap().response["sum"], 3);
+
+    let media = json!({"mimeType": "image/png", "data": "aW1n", "displayName": "chart"});
+    assert_eq!(part(&json!({ "inlineData": media })).as_inline_data().unwrap().data, "aW1n");
+    let file = json!({"mimeType": "image/png", "fileUri": "gs://b/a", "displayName": "chart"});
+    assert_eq!(part(&json!({ "fileData": file })).as_file_data().unwrap().file_uri, "gs://b/a");
+
+    let code = json!({"language": "PYTHON", "code": "1", "newField": nested});
+    assert_eq!(part(&json!({ "executableCode": code })).as_executable_code().unwrap().code, "1");
+    let result = json!({"outcome": "OUTCOME_OK", "output": "1", "newField": nested});
+    let result = part(&json!({ "codeExecutionResult": result }));
+    assert_eq!(result.as_code_execution_result().unwrap().output, "1");
+}
+
+#[test]
+fn annotations_can_be_added_to_a_part_with_unfamiliar_fields() {
+    let video = json!({"mimeType": "video/mp4", "fileUri": "gs://b/a", "displayName": "clip"});
+    let clip = part(&json!({ "fileData": video })).with_media_processing("AGENTIC");
+    let expected = json!({"fileData": video, "mediaProcessing": "AGENTIC"});
+    assert_eq!(serde_json::to_value(clip).unwrap(), expected);
+}
+
+#[test]
+fn parts_without_unfamiliar_fields_keep_their_own_variant() {
+    let call = json!({"functionCall": {"name": "now"}, "thought": null});
+    let call: Part = serde_json::from_value(call).unwrap();
+    assert!(matches!(call, Part::FunctionCall { .. }), "{call:?}");
+    assert!(matches!(part(&json!({"text": "Hello"})), Part::Text { .. }));
+}

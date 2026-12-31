@@ -49,11 +49,14 @@ pub struct ToolCall {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// Kind of tool, such as `GOOGLE_SEARCH_WEB`.
-    #[serde(default)]
-    pub tool_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_type: Option<String>,
     /// Arguments of the call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub args: Option<serde_json::Value>,
+    /// Fields that this version does not know.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Output of a tool that Google runs.
@@ -64,9 +67,12 @@ pub struct ToolResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// Kind of tool, such as `GOOGLE_SEARCH_WEB`.
-    #[serde(default)]
-    pub tool_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_type: Option<String>,
     /// Output of the tool.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response: Option<serde_json::Value>,
+    /// Fields that this version does not know.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }

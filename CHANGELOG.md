@@ -131,8 +131,12 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - **Breaking:** `Part`, `FinishReason`, `Language` and `Outcome` are
   non-exhaustive. `ExecutableCode` and `CodeExecutionResult` have an `id` and
   implement `Default`.
-- Keep annotations of a part that the SDK does not know, so a thought that has
-  one is not read as answer text.
+- Keep fields and annotations of a part that the SDK does not know. A thought
+  that has one is not read as answer text, and every part of a reply goes back
+  to Vertex unchanged. Such a part is `Part::Annotated`, so read parts with
+  accessors. New ones are `as_function_response`, `as_file_data`,
+  `as_executable_code`, `as_code_execution_result`, `as_tool_call` and
+  `as_tool_response`.
 
 ### Streaming
 
@@ -200,6 +204,8 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   hold a credential.
 - `vertex-test test-default-model` prints an answer that has a thought signature.
   It printed nothing for one.
+- `vertex code-exec` names every part that has a thought signature in its
+  summary, not as "Other part type".
 
 ### Model discovery
 

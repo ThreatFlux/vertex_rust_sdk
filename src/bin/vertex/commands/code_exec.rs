@@ -95,18 +95,11 @@ pub async fn code_exec(
 }
 
 fn describe_part(part: &Part) -> String {
-    if let Some(text) = part.as_text() {
-        return format!("Text - {} chars", text.len());
-    }
-    match part {
-        Part::ExecutableCode { executable_code } => {
-            format!("ExecutableCode - {:?}", executable_code.language)
-        }
-        Part::CodeExecutionResult { code_execution_result } => {
-            format!("CodeExecutionResult - {:?}", code_execution_result.outcome)
-        }
-        _ => "Other part type".to_string(),
-    }
+    let text = || part.as_text().map(|text| format!("Text - {} chars", text.len()));
+    let code = || Some(format!("ExecutableCode - {:?}", part.as_executable_code()?.language));
+    let result =
+        || Some(format!("CodeExecutionResult - {:?}", part.as_code_execution_result()?.outcome));
+    text().or_else(code).or_else(result).unwrap_or_else(|| "Other part type".to_string())
 }
 
 pub async fn code_exec_stream(
