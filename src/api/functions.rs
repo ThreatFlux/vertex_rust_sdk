@@ -6,6 +6,17 @@ use crate::models::{GenerateContentRequest, GenerateContentResponse};
 use crate::types::{Content, FunctionCall, FunctionDeclaration, FunctionResponse, Part, Tool};
 use serde_json::Value;
 
+/// Whether an entry of the tools is an object with a tool in it. The tool itself
+/// can be one that this version does not know.
+fn names_a_tool(tool: &Tool) -> bool {
+    let tool = serde_json::to_value(tool).unwrap_or_default();
+    tool.as_object().is_some_and(|fields| {
+        fields
+            .values()
+            .any(|value| !value.is_null() && !value.as_array().is_some_and(Vec::is_empty))
+    })
+}
+
 impl VertexClient {
     /// Generate content with function calling capabilities
     ///
@@ -59,17 +70,19 @@ impl VertexClient {
     ///
     /// # Errors
     ///
-    /// Returns an error when no tools are configured on the request or when
-    /// the underlying API call fails.
+    /// Returns an error when no tools are configured on the request, when one of
+    /// them is empty or not a JSON object, or when the underlying API call fails.
     pub async fn generate_with_functions(
         &self,
         model: &str,
         request: &GenerateContentRequest,
     ) -> Result<GenerateContentResponse> {
         // An override that is not a list of tools leaves the typed list empty.
-        if request.effective().tools.as_ref().is_none_or(Vec::is_empty) {
+        let effective = request.effective();
+        let tools = effective.tools.as_deref().unwrap_or_default();
+        if tools.is_empty() || !tools.iter().all(names_a_tool) {
             return Err(VertexError::configuration(
-                "No tools defined in request for function calling",
+                "No tools defined in request for function calling, or one of them is empty",
             ));
         }
 

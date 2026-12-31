@@ -168,7 +168,17 @@ async fn function_calls_need_a_list_of_tools_after_overrides() {
     let mut server = Server::new_async().await;
     let none = server.mock("POST", Matcher::Any).expect(0).create_async().await;
     let client = client(&server).await;
-    for tools in [Value::Null, json!([]), json!({}), json!("add")] {
+    for tools in [
+        Value::Null,
+        json!([]),
+        json!({}),
+        json!("add"),
+        json!([null]),
+        json!(["add"]),
+        json!([{}]),
+        json!([{"functionDeclarations": []}]),
+        json!([{"googleSearch": {}}, null]),
+    ] {
         let request = GenerateContentRequest::new("Hi")
             .with_tools(vec![Tool::google_search()])
             .with_extra("tools", tools);
