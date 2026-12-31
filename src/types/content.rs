@@ -1,3 +1,4 @@
+use crate::unique_fields::private_json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -12,6 +13,10 @@ pub struct ThinkingPart {
     pub content: String,
 }
 
+private_json! {
+#[serde(untagged)]
+PartJson: Deserialize as "Part";
+
 /// Content part - can be text, file data, function call, code execution, or thinking.
 ///
 /// Reading a reply never fails because of a part that this version does not
@@ -22,8 +27,7 @@ pub struct ThinkingPart {
 /// is [`Self::Annotated`], like one with annotations. Read parts with accessors
 /// such as [`Self::as_text`] and [`Self::as_function_call`], which look inside
 /// it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged, remote = "Self")]
+#[derive(Debug, Clone, Serialize)]
 #[non_exhaustive]
 pub enum Part {
     /// A content part with thought, speech, or media metadata, or with fields
@@ -90,17 +94,12 @@ pub enum Part {
     /// Any other part, as its complete JSON object.
     Other(Value),
 }
-
-impl Serialize for Part {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        Self::serialize(self, serializer)
-    }
 }
 
 impl<'de> Deserialize<'de> for Part {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let json = Value::deserialize(deserializer)?;
-        let part = Self::deserialize(&json).map_err(serde::de::Error::custom)?;
+        let part = PartJson::deserialize(&json).map_err(serde::de::Error::custom)?;
         if matches!(part, Self::Other(_)) || to_json(&part) == json {
             return Ok(part);
         }
@@ -359,7 +358,7 @@ fn deserialize_payload<'de, D: serde::Deserializer<'de>>(
     if payload.is_empty() {
         return Ok(None);
     }
-    let part = Part::deserialize(Value::Object(payload)).map_err(serde::de::Error::custom)?;
+    let part = PartJson::deserialize(Value::Object(payload)).map_err(serde::de::Error::custom)?;
     Ok(Some(Box::new(part)))
 }
 

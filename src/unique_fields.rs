@@ -4,28 +4,47 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{Map, Value};
 use std::fmt;
 
-/// Implement serde's traits for a type whose last field is a flattened map.
+/// Define a type and a private copy of it that derives one of serde's traits.
+///
+/// The type implements this trait by hand and uses the derived form of its copy.
+/// `#[serde(remote = "Self")]` would do without a copy, but adds the derived form
+/// to the type as a public function, which callers then get instead of the trait.
+macro_rules! private_json {
+    (
+        $(#[$shared:meta])*
+        $copy:ident: $trait:ident as $path:literal;
+
+        $(#[$meta:meta])*
+        pub $kind:ident $name:ident { $($body:tt)* }
+    ) => {
+        $(#[$meta])*
+        $(#[$shared])*
+        pub $kind $name { $($body)* }
+
+        #[derive($trait)]
+        #[serde(remote = $path)]
+        $(#[$shared])*
+        #[allow(dead_code, clippy::struct_excessive_bools)]
+        $kind $copy { $($body)* }
+    };
+}
+
+/// Implement `Serialize` for a type whose last field is a flattened map.
 ///
 /// The map can name a field that the type has too. Each name is written once,
-/// and the value in the map wins. The type derives its form with
-/// `#[serde(remote = "Self")]`.
+/// and the value in the map wins. The second type is the copy from
+/// [`private_json`].
 macro_rules! unique_fields {
-    ($type:ty, $map:ident) => {
+    ($type:ty, $copy:ident, $map:ident) => {
         impl serde::Serialize for $type {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 if self.$map.is_empty() {
-                    return Self::serialize(self, serializer);
+                    return $copy::serialize(self, serializer);
                 }
                 // A JSON object keeps the last value of a name.
-                let fields = Self::serialize(self, serde_json::value::Serializer)
+                let fields = $copy::serialize(self, serde_json::value::Serializer)
                     .map_err(serde::ser::Error::custom)?;
                 serde::Serialize::serialize(&fields, serializer)
-            }
-        }
-
-        impl<'de> serde::Deserialize<'de> for $type {
-            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                Self::deserialize(deserializer)
             }
         }
     };
@@ -62,7 +81,7 @@ macro_rules! debug_without_values {
     };
 }
 
-pub(crate) use {debug_without_values, settle_fields, unique_fields};
+pub(crate) use {debug_without_values, private_json, settle_fields, unique_fields};
 
 /// Debug output for fields that can hold a credential: their names, without any
 /// values.
@@ -146,7 +165,7 @@ mod tests {
         assert!(fitting::<Option<String>>(&json!(null)).is_some());
 
         assert!(fitting::<Vec<Content>>(&json!([{"parts": [], "new": 1}])).is_none());
-        assert!(fitting::<Vec<Tool>>(&json!([{"googleSearch": {"newOption": true}}])).is_none());
+        assert!(fitting::<Vec<Tool>>(&json!([{"googleSearch": {"newOption": true}}])).is_some());
         assert!(fitting::<Vec<Content>>(&json!([{"parts": [], "new": null}])).is_none());
         assert!(fitting::<Vec<Content>>(&json!("Hi")).is_none());
     }

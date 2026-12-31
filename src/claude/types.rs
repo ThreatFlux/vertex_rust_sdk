@@ -3,7 +3,7 @@ pub use super::tools::{
     RequestTool, Tool, WebSearchLocationType, WebSearchTool, WebSearchToolType,
     WebSearchUserLocation,
 };
-use crate::unique_fields::unique_fields;
+use crate::unique_fields::{private_json, unique_fields};
 use crate::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -63,10 +63,12 @@ pub enum ToolChoice {
     None,
 }
 
+private_json! {
+MetadataJson: Serialize as "Metadata";
+
 /// Arbitrary metadata associated with a request.
 #[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(remote = "Self")]
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
 pub struct Metadata {
     /// Optional user identifier.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,8 +77,9 @@ pub struct Metadata {
     #[serde(flatten)]
     pub custom: HashMap<String, serde_json::Value>,
 }
+}
 
-unique_fields!(Metadata, custom);
+unique_fields!(Metadata, MetadataJson, custom);
 
 impl Metadata {
     #[must_use]
@@ -379,12 +382,14 @@ impl CitationsConfig {
     }
 }
 
+private_json! {
+MessageRequestJson: Serialize as "MessageRequest";
+
 /// Request payload for Claude via the Vertex Anthropic endpoint.
 ///
 /// Debug output shows only the names of [`Self::extra_params`], because its
 /// values can hold a credential.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(remote = "Self")]
+#[derive(Clone, PartialEq, Deserialize)]
 pub struct MessageRequest {
     #[serde(rename = "anthropic_version")]
     pub anthropic_version: String,
@@ -424,8 +429,9 @@ pub struct MessageRequest {
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub extra_params: HashMap<String, serde_json::Value>,
 }
+}
 
-unique_fields!(MessageRequest, extra_params);
+unique_fields!(MessageRequest, MessageRequestJson, extra_params);
 
 #[allow(clippy::missing_const_for_fn)]
 impl MessageRequest {

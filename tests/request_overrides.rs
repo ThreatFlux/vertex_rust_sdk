@@ -191,6 +191,8 @@ async fn function_calls_need_a_list_of_tools_after_overrides() {
         json!([{"googleSearch": [{}]}]),
         json!([{"google_search": [{}]}]),
         json!([{"googleSearch": [{}], "newTool": {}}]),
+        json!([{"googleSearch": {}, "newTool": [null]}]),
+        json!([{"googleSearch": {}, "newTool": true}]),
         json!([{"googleSearch": {}}, null]),
     ] {
         let request = GenerateContentRequest::new("Hi")
@@ -211,6 +213,7 @@ async fn function_calls_send_well_formed_tools_as_they_are() {
         json!([{"newTool": {}}]),
         json!([{"newTool": [{}]}]),
         json!([{"googleSearch": {}}]),
+        json!([{"googleSearch": {}, "newTool": [{}]}]),
         json!([{"google_search": {}}, {"urlContext": {"newOption": 1}}]),
         json!([{"newTool": {}, "functionDeclarations": null}]),
         json!([{"functionDeclarations": [{"name": "add", "newField": 1}]}]),

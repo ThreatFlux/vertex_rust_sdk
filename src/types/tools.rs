@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fmt;
 
-use crate::unique_fields::FieldNames;
+use crate::unique_fields::{keeps, private_json, FieldNames};
 
 use super::builtin_tools::{
     ComputerUseTool, EnterpriseWebSearchTool, ExaAiSearchTool, GoogleMapsTool,
@@ -49,12 +50,16 @@ pub struct ToolConfig {
     pub include_server_side_tool_invocations: Option<bool>,
 }
 
+private_json! {
+#[serde(untagged)]
+ToolJson: Deserialize as "Tool";
+
 /// Tool specification.
 ///
-/// Debug output shows only the field names of [`Self::Other`], because such a
-/// tool can hold an API key.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(untagged)]
+/// A tool that is read from JSON is [`Self::Other`] when its variant would lose
+/// something, such as a new option. Debug output shows only the field names of
+/// [`Self::Other`], because such a tool can hold an API key.
+#[derive(Clone, Serialize)]
 #[non_exhaustive]
 pub enum Tool {
     /// Function calling tool.
@@ -110,7 +115,17 @@ pub enum Tool {
         exa_ai_search: ExaAiSearchTool,
     },
     /// Any other tool, sent as this JSON object.
-    Other(serde_json::Value),
+    Other(Value),
+}
+}
+
+impl<'de> Deserialize<'de> for Tool {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let json = Value::deserialize(deserializer)?;
+        let tool = ToolJson::deserialize(&json).map_err(serde::de::Error::custom)?;
+        let written = serde_json::to_value(&tool).map_err(serde::de::Error::custom)?;
+        Ok(if keeps(&written, &json, |_, _, _| false) { tool } else { Self::Other(json) })
+    }
 }
 
 impl fmt::Debug for Tool {

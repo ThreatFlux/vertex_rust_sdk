@@ -6,7 +6,7 @@ use crate::types::{
     GroundingSupport, ModalityTokenCount, Part, PromptFeedback, RequestMetadata, SafetySetting,
     Tool, ToolConfig, UsageMetadata,
 };
-use crate::unique_fields::{debug_without_values, fitting, settle_fields, unique_fields};
+use crate::unique_fields::{debug_without_values, private_json, settle_fields, unique_fields};
 use crate::Timestamp;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
@@ -19,12 +19,14 @@ pub use crate::api::models::{
     TopPRange,
 };
 
+private_json! {
+GenerateContentRequestJson: Serialize as "GenerateContentRequest";
+
 /// Request to generate content
 ///
 /// Debug output shows only the names of [`Self::extra`], because its values can
 /// hold a credential.
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(remote = "Self")]
+#[derive(Clone, Default, Deserialize)]
 pub struct GenerateContentRequest {
     /// Input content
     pub contents: Vec<Content>,
@@ -72,9 +74,10 @@ pub struct GenerateContentRequest {
     #[serde(skip_serializing, skip_deserializing)]
     pub metadata: Option<RequestMetadata>,
 }
+}
 
-unique_fields!(GenerateContentRequest, extra);
-unique_fields!(CountTokensRequest, extra);
+unique_fields!(GenerateContentRequest, GenerateContentRequestJson, extra);
+unique_fields!(CountTokensRequest, CountTokensRequestJson, extra);
 debug_without_values!(
     GenerateContentRequest {
         contents,
@@ -295,7 +298,9 @@ impl GenerateContentRequest {
         // These two types can hold JSON that they do not know, so they always fit.
         // An override of another shape is sent as it is, and the typed value is not.
         if let Some(tools) = request.extra.remove("tools") {
-            let tool = |json| fitting(json).unwrap_or_else(|| Tool::Other(json.clone()));
+            let tool = |json: &Value| {
+                Tool::deserialize(json).unwrap_or_else(|_| Tool::Other(json.clone()))
+            };
             request.tools = tools.as_array().map(|tools| tools.iter().map(tool).collect());
             if request.tools.is_none() {
                 request.extra.insert("tools".to_string(), tools);
@@ -679,6 +684,10 @@ impl GenerateContentResponse {
     }
 }
 
+private_json! {
+#[serde(rename_all = "camelCase")]
+CountTokensRequestJson: Serialize as "CountTokensRequest";
+
 /// Request to count tokens
 ///
 /// Set the same system instruction, tools, and generation configuration as in
@@ -688,8 +697,7 @@ impl GenerateContentResponse {
 ///
 /// Debug output shows only the names of [`Self::extra`], because its values can
 /// hold a credential.
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", remote = "Self")]
+#[derive(Clone, Default, Deserialize)]
 pub struct CountTokensRequest {
     /// Input content
     #[serde(default)]
@@ -707,6 +715,7 @@ pub struct CountTokensRequest {
     /// field here replaces the value of that field.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
+}
 }
 
 impl CountTokensRequest {

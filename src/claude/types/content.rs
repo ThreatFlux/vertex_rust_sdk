@@ -1,10 +1,14 @@
 //! Content of messages: text, media, documents and tool calls.
 
 use crate::claude::citations::{null_as_default, Citation};
-use crate::unique_fields::keeps;
+use crate::unique_fields::{keeps, private_json};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
+
+private_json! {
+#[serde(tag = "type", rename_all = "snake_case")]
+ContentBlockJson: Deserialize as "ContentBlock";
 
 /// Multimodal content blocks supported by Claude.
 ///
@@ -13,8 +17,7 @@ use std::borrow::Cow;
 /// so is a known block with a field that its variant has no place for. Use
 /// [`Self::typed`] to match on the kind of a block without regard to such fields.
 #[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", remote = "Self")]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub enum ContentBlock {
     /// Plain text content.
@@ -61,17 +64,12 @@ pub enum ContentBlock {
     #[serde(untagged)]
     Other(Value),
 }
-
-impl Serialize for ContentBlock {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        Self::serialize(self, serializer)
-    }
 }
 
 impl<'de> Deserialize<'de> for ContentBlock {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let block = Value::deserialize(deserializer)?;
-        let typed = Self::deserialize(&block).map_err(serde::de::Error::custom)?;
+        let typed = ContentBlockJson::deserialize(&block).map_err(serde::de::Error::custom)?;
         let written = serde_json::to_value(&typed).map_err(serde::de::Error::custom)?;
         Ok(if keeps(&written, &block, says_nothing) { typed } else { Self::Other(block) })
     }
@@ -109,7 +107,7 @@ impl ContentBlock {
     #[must_use]
     pub fn typed(&self) -> Cow<'_, Self> {
         match self {
-            Self::Other(block) => match Self::deserialize(block) {
+            Self::Other(block) => match ContentBlockJson::deserialize(block) {
                 Ok(Self::Other(_)) | Err(_) => Cow::Borrowed(self),
                 Ok(typed) => Cow::Owned(typed),
             },

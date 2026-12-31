@@ -1,7 +1,12 @@
 //! Replies and tools with fields or values that this version does not know.
 
-use serde_json::{json, Value};
-use threatflux_vertex_rust_sdk::types::{Part, RetrievalTool, Tool};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, value::Serializer, Value};
+use threatflux_vertex_rust_sdk::{
+    claude::{ContentBlock, MessageRequest},
+    models::{CountTokensRequest, GenerateContentRequest},
+    types::{Part, RetrievalTool, Tool},
+};
 
 const KEY: &str = "synthetic-value-for-tests";
 
@@ -206,4 +211,58 @@ fn parts_without_unfamiliar_fields_keep_their_own_variant() {
     assert!(matches!(part(&json!({"text": "Hello"})), Part::Text { .. }));
     let silent = part(&json!({"codeExecutionResult": {"outcome": "OUTCOME_OK"}}));
     assert!(matches!(silent, Part::CodeExecutionResult { .. }), "{silent:?}");
+}
+
+#[test]
+fn new_options_of_tools_survive_a_round_trip() {
+    let declaration = json!({"name": "add", "description": "Add", "parameters": {}});
+    let mut newer = declaration.clone();
+    newer["newOption"] = json!(null);
+    let tools = json!([
+        {"urlContext": {"newOption": true}},
+        {"googleSearch": {"searchTypes": {"newSearch": {}}}},
+        {"googleSearch": {}, "urlContext": {}},
+        {"codeExecution": {}, "newTool": {}},
+        {"functionDeclarations": [newer]},
+        {"retrieval": {"vertexAiSearch": {"datastore": "d", "newOption": 1}}},
+        {"exaAiSearch": {"apiKey": KEY, "newOption": 1}},
+        {"newTool": {}},
+    ]);
+    for json in tools.as_array().unwrap() {
+        let tool: Tool = serde_json::from_value(json.clone()).unwrap();
+        assert!(matches!(tool, Tool::Other(_)), "{tool:?}");
+        assert!(!format!("{tool:?}").contains(KEY));
+        assert_eq!(&serde_json::to_value(tool).unwrap(), json);
+    }
+
+    let contents = json!([{"role": "user", "parts": [{"text": "Hi"}]}]);
+    let request = json!({"contents": contents, "tools": tools});
+    let read: GenerateContentRequest = serde_json::from_value(request.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), request);
+    let count = serde_json::to_value(CountTokensRequest::from(&read)).unwrap();
+    assert_eq!(count["tools"], tools);
+
+    let known: Tool =
+        serde_json::from_value(json!({"functionDeclarations": [declaration]})).unwrap();
+    assert!(matches!(known, Tool::FunctionCalling { .. }));
+}
+
+/// A call on the type goes to the trait too, not to the derived form behind it.
+#[test]
+fn calls_on_a_type_keep_every_field() {
+    let block = json!({"type": "text", "text": "Hi", "future": 1});
+    let read = ContentBlock::deserialize(&block).unwrap();
+    assert_eq!(ContentBlock::serialize(&read, Serializer).unwrap(), block);
+
+    let text = json!({"text": "Hi", "future": 1});
+    assert_eq!(Part::serialize(&Part::deserialize(&text).unwrap(), Serializer).unwrap(), text);
+
+    let tool = json!({"urlContext": {"newOption": true}});
+    assert_eq!(Tool::serialize(&Tool::deserialize(&tool).unwrap(), Serializer).unwrap(), tool);
+
+    // Each name is written once.
+    let request = MessageRequest::new().with_param("max_tokens", json!(9));
+    let mut written = Vec::new();
+    MessageRequest::serialize(&request, &mut serde_json::Serializer::new(&mut written)).unwrap();
+    assert_eq!(String::from_utf8(written).unwrap().matches("max_tokens").count(), 1);
 }

@@ -16,8 +16,8 @@ fn names_a_tool(tool: &Tool) -> bool {
     })
 }
 
-/// Whether a tool that this version knows has the right shape. Its options are
-/// left to the API, which can have newer ones.
+/// Whether a tool has the right shape. Its options are left to the API, which can
+/// have newer ones.
 fn is_well_formed(name: &str, tool: &Value) -> bool {
     let declared =
         |function: &Value| function["name"].as_str().is_some_and(|name| !name.trim().is_empty());
@@ -36,7 +36,7 @@ fn is_well_formed(name: &str, tool: &Value) -> bool {
         | "parallelaisearch"
         | "retrieval"
         | "urlcontext" => tool.is_object(),
-        _ => true,
+        _ => is_filled(tool),
     }
 }
 

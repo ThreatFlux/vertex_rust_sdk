@@ -163,7 +163,10 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 
 - Add the URL context, Google Maps, computer use, Vertex AI Search, RAG Engine,
   Web Grounding for Enterprise, Parallel and Exa tools. `Tool::Other` sends any
-  other tool as JSON.
+  other tool as JSON. A tool that is read from JSON with an option that the SDK
+  does not know is kept there too.
+- `generate_with_functions` refuses an empty or malformed tool before it sends
+  the request.
 - `ToolConfig` sets the user's location and language, and asks for the calls and
   outputs of tools that Google runs.
 - Add the `XHIGH` thinking level, also as `--thinking-level xhigh` in the CLI.
