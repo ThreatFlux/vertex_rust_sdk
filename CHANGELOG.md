@@ -131,6 +131,8 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - **Breaking:** `Part`, `FinishReason`, `Language` and `Outcome` are
   non-exhaustive. `ExecutableCode` and `CodeExecutionResult` have an `id` and
   implement `Default`.
+- Keep annotations of a part that the SDK does not know, so a thought that has
+  one is not read as answer text.
 
 ### Streaming
 
@@ -193,6 +195,8 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   Vertex ignores there, so vectors were not made for the chosen task. Add the
   `CODE_RETRIEVAL_QUERY` task. **Breaking:** `EmbeddingTaskType` is
   non-exhaustive.
+- Debug output of `Tool::Other` and `RetrievalTool::external_api` shows only
+  field names, because they can hold an API key.
 
 ### Model discovery
 

@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 use super::builtin_tools::{
-    ComputerUseTool, EnterpriseWebSearchTool, ExaAiSearchTool, GoogleMapsTool,
+    ComputerUseTool, EnterpriseWebSearchTool, ExaAiSearchTool, FieldNames, GoogleMapsTool,
     ParallelAiSearchTool, RetrievalConfig, RetrievalTool, UrlContextTool,
 };
 use super::code_execution::CodeExecutionTool;
@@ -47,7 +48,10 @@ pub struct ToolConfig {
 }
 
 /// Tool specification.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Debug output shows only the field names of [`Self::Other`], because such a
+/// tool can hold an API key.
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum Tool {
@@ -105,6 +109,34 @@ pub enum Tool {
     },
     /// Any other tool, sent as this JSON object.
     Other(serde_json::Value),
+}
+
+impl fmt::Debug for Tool {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (name, tool): (_, &dyn fmt::Debug) = match self {
+            Self::FunctionCalling { function_declarations } => {
+                ("FunctionCalling", function_declarations)
+            }
+            Self::CodeExecution { code_execution } => ("CodeExecution", code_execution),
+            Self::GoogleSearch { google_search } => ("GoogleSearch", google_search),
+            Self::GoogleSearchRetrieval { google_search_retrieval } => {
+                ("GoogleSearchRetrieval", google_search_retrieval)
+            }
+            Self::UrlContext { url_context } => ("UrlContext", url_context),
+            Self::GoogleMaps { google_maps } => ("GoogleMaps", google_maps),
+            Self::ComputerUse { computer_use } => ("ComputerUse", computer_use),
+            Self::Retrieval { retrieval } => ("Retrieval", retrieval),
+            Self::EnterpriseWebSearch { enterprise_web_search } => {
+                ("EnterpriseWebSearch", enterprise_web_search)
+            }
+            Self::ParallelAiSearch { parallel_ai_search } => {
+                ("ParallelAiSearch", parallel_ai_search)
+            }
+            Self::ExaAiSearch { exa_ai_search } => ("ExaAiSearch", exa_ai_search),
+            Self::Other(tool) => return f.debug_tuple("Other").field(&FieldNames(tool)).finish(),
+        };
+        f.debug_tuple(name).field(tool).finish()
+    }
 }
 
 impl FunctionCallingConfig {

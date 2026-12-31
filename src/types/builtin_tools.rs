@@ -3,6 +3,17 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+/// Debug output for JSON that can hold a credential: its field names, without
+/// any values.
+pub(super) struct FieldNames<'a>(pub(super) &'a Value);
+
+impl fmt::Debug for FieldNames<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let fields = self.0.as_object().into_iter().flat_map(Map::keys);
+        f.debug_map().entries(fields.map(|name| (name, "[REDACTED]"))).finish()
+    }
+}
+
 /// URL context tool, which lets the model read web pages that the prompt names.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UrlContextTool {}
@@ -74,8 +85,9 @@ impl ComputerUseTool {
 
 /// Retrieval tool, which grounds answers in your own data.
 ///
-/// Set one of its sources.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// Set one of its sources. Debug output shows only the field names of
+/// [`Self::external_api`], because it can hold an API key.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetrievalTool {
     /// A Vertex AI Search data store or app.
@@ -87,6 +99,16 @@ pub struct RetrievalTool {
     /// Your own search API, as the JSON that Vertex documents for `ExternalApi`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_api: Option<Value>,
+}
+
+impl fmt::Debug for RetrievalTool {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RetrievalTool")
+            .field("vertex_ai_search", &self.vertex_ai_search)
+            .field("vertex_rag_store", &self.vertex_rag_store)
+            .field("external_api", &self.external_api.as_ref().map(FieldNames))
+            .finish()
+    }
 }
 
 impl RetrievalTool {
