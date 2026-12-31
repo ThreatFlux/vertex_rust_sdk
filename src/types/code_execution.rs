@@ -74,7 +74,7 @@ pub struct CodeExecutionResult {
     #[serde(default)]
     pub outcome: Outcome,
     /// Output from code execution. Empty when the code printed nothing.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub output: String,
 }
 

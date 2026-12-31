@@ -162,12 +162,23 @@ impl VertexClient {
     }
 }
 
-#[derive(Serialize)]
 pub(super) struct SegmentRequest<'a> {
-    #[serde(flatten)]
     pub request: &'a GenerateContentRequest,
-    #[serde(rename = "continuationToken", skip_serializing_if = "Option::is_none")]
     pub continuation_token: Option<&'a str>,
+}
+
+impl Serialize for SegmentRequest<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        let Some(token) = self.continuation_token else {
+            return self.request.serialize(serializer);
+        };
+        let mut fields = serde_json::to_value(self.request).map_err(serde::ser::Error::custom)?;
+        fields["continuationToken"] = token.into();
+        fields.serialize(serializer)
+    }
 }
 
 fn prepare_generation_request<'a>(

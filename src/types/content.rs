@@ -17,10 +17,11 @@ pub struct ThinkingPart {
 /// Reading a reply never fails because of a part that this version does not
 /// know. Such a part is kept in [`Self::Other`].
 ///
-/// A part of a reply with annotations, or with a field that this version does
-/// not know, is [`Self::Annotated`] and goes back to Vertex unchanged. Read
-/// parts with accessors such as [`Self::as_text`] and
-/// [`Self::as_function_call`], which look inside it.
+/// Every part of a reply goes back to Vertex unchanged. One that this version
+/// would write in another way, such as one with a field that it does not know,
+/// is [`Self::Annotated`], like one with annotations. Read parts with accessors
+/// such as [`Self::as_text`] and [`Self::as_function_call`], which look inside
+/// it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged, remote = "Self")]
 #[non_exhaustive]
@@ -100,24 +101,12 @@ impl<'de> Deserialize<'de> for Part {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let json = Value::deserialize(deserializer)?;
         let part = Self::deserialize(&json).map_err(serde::de::Error::custom)?;
-        if matches!(part, Self::Other(_)) || keeps(&to_json(&part), &json) {
+        if matches!(part, Self::Other(_)) || to_json(&part) == json {
             return Ok(part);
         }
         let mut annotated = part.into_annotated();
         annotated.original = Some(json);
         Ok(Self::Annotated(annotated))
-    }
-}
-
-/// Whether `written` has everything that `original` has.
-fn keeps(written: &Value, original: &Value) -> bool {
-    match (written, original) {
-        (Value::Object(written), Value::Object(original)) => {
-            original.iter().all(|(name, value)| {
-                value.is_null() || written.get(name).is_some_and(|written| keeps(written, value))
-            })
-        }
-        _ => written == original,
     }
 }
 
@@ -322,7 +311,7 @@ payload_accessors! {
 pub struct AnnotatedPart {
     metadata: Box<PartMetadata>,
     part: Option<Box<Part>>,
-    /// The part as Vertex sent it, when it has fields that `part` leaves out.
+    /// The part as Vertex sent it, when `part` would be written in another way.
     original: Option<Value>,
 }
 

@@ -60,6 +60,7 @@ pub mod streaming;
 pub mod streaming_support;
 pub mod tuning;
 pub mod types;
+mod unique_fields;
 
 /// Maintained UTC timestamp used by public cache and message models.
 pub use jiff::Timestamp;

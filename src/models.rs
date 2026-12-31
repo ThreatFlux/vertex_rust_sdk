@@ -6,6 +6,7 @@ use crate::types::{
     GroundingSupport, ModalityTokenCount, Part, PromptFeedback, RequestMetadata, SafetySetting,
     Tool, ToolConfig, UsageMetadata,
 };
+use crate::unique_fields::unique_fields;
 use crate::Timestamp;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -18,6 +19,7 @@ pub use crate::api::models::{
 
 /// Request to generate content
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct GenerateContentRequest {
     /// Input content
     pub contents: Vec<Content>,
@@ -57,13 +59,16 @@ pub struct GenerateContentRequest {
     #[serde(rename = "outputConfig")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_config: Option<MediaOutputConfig>,
-    /// Any other request fields, by their names in the API
+    /// Any other request fields, by their names in the API. One that also has a
+    /// field here replaces the value of that field.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
     /// Optional metadata retained locally (not serialized to Vertex API).
     #[serde(skip_serializing, skip_deserializing)]
     pub metadata: Option<RequestMetadata>,
 }
+
+unique_fields!(GenerateContentRequest, extra);
 
 impl GenerateContentRequest {
     /// Create a new request with a single text prompt

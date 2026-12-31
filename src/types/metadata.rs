@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use crate::unique_fields::unique_fields;
+
 /// Request-scoped metadata for the caller. It is not sent to Vertex AI.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(remote = "Self")]
 pub struct RequestMetadata {
     /// Optional user identifier used for safety/auditing.
     #[serde(rename = "userId", skip_serializing_if = "Option::is_none")]
@@ -11,6 +14,8 @@ pub struct RequestMetadata {
     #[serde(flatten)]
     pub custom: HashMap<String, serde_json::Value>,
 }
+
+unique_fields!(RequestMetadata, custom);
 
 impl RequestMetadata {
     /// Create a new, empty metadata payload.

@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+use crate::unique_fields::unique_fields;
+
 /// Thinking levels supported by Gemini models with thinking mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -301,6 +303,7 @@ pub struct ManualRoutingMode {
 
 /// Generation configuration for content generation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct GenerationConfig {
     /// Temperature for randomness (0.0 to 1.0).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -403,10 +406,13 @@ pub struct GenerationConfig {
     #[serde(rename = "audioTimestamp", skip_serializing_if = "Option::is_none")]
     pub audio_timestamp: Option<bool>,
 
-    /// Any other generation options, by their names in the API.
+    /// Any other generation options, by their names in the API. One that also
+    /// has a field here replaces the value of that field.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
+
+unique_fields!(GenerationConfig, extra);
 
 impl Default for GenerationConfig {
     fn default() -> Self {

@@ -206,6 +206,8 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   It printed nothing for one.
 - `vertex code-exec` names every part that has a thought signature in its
   summary, not as "Other part type".
+- Requests write each field once. A value from `with_extra` or `with_param`
+  replaces the typed setting of the same name, where both were written before.
 
 ### Model discovery
 

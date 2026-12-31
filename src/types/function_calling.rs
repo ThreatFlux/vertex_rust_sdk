@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use crate::unique_fields::unique_fields;
+
 /// Function call sent to the model.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FunctionCall {
@@ -43,7 +45,7 @@ pub struct FunctionDeclaration {
 /// Replies hold these when the request sets
 /// `includeServerSideToolInvocations`. Send them back unchanged.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ToolCall {
     /// ID that the matching [`ToolResponse`] refers to.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -59,9 +61,11 @@ pub struct ToolCall {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+unique_fields!(ToolCall, extra);
+
 /// Output of a tool that Google runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ToolResponse {
     /// ID of the matching [`ToolCall`].
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -76,3 +80,5 @@ pub struct ToolResponse {
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
+
+unique_fields!(ToolResponse, extra);

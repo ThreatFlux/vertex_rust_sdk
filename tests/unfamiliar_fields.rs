@@ -168,6 +168,30 @@ fn unfamiliar_fields_of_every_part_go_back_unchanged() {
 }
 
 #[test]
+fn null_and_omitted_fields_go_back_as_they_came() {
+    for json in [
+        json!({"toolResponse": {"response": null}}),
+        json!({"toolResponse": {}}),
+        json!({"toolCall": {"id": null, "toolType": null, "args": null}}),
+        json!({"functionCall": {"id": null, "name": "now"}}),
+        json!({"functionCall": {"name": "now", "args": {}}}),
+        json!({"text": "Hello", "thought": null, "thoughtSignature": null}),
+        json!({"text": "Hello", "thoughtSignature": "c2ln", "videoMetadata": null}),
+        json!({"executableCode": {"code": "1"}}),
+        json!({"codeExecutionResult": {"outcome": "OUTCOME_OK", "output": ""}}),
+        json!({"codeExecutionResult": {"outcome": "OUTCOME_OK"}}),
+    ] {
+        assert!(!matches!(part(&json), Part::Other(_)), "{json}");
+    }
+    // Vertex does not send this, but it is not lost either.
+    let output = part(&json!({"codeExecutionResult": {"output": null}}));
+    assert!(matches!(output, Part::Other(_)));
+
+    let now = part(&json!({"functionCall": {"id": null, "name": "now"}}));
+    assert_eq!(now.as_function_call().unwrap().name, "now");
+}
+
+#[test]
 fn annotations_can_be_added_to_a_part_with_unfamiliar_fields() {
     let video = json!({"mimeType": "video/mp4", "fileUri": "gs://b/a", "displayName": "clip"});
     let clip = part(&json!({ "fileData": video })).with_media_processing("AGENTIC");
@@ -177,8 +201,9 @@ fn annotations_can_be_added_to_a_part_with_unfamiliar_fields() {
 
 #[test]
 fn parts_without_unfamiliar_fields_keep_their_own_variant() {
-    let call = json!({"functionCall": {"name": "now"}, "thought": null});
-    let call: Part = serde_json::from_value(call).unwrap();
+    let call = part(&json!({"functionCall": {"name": "now", "args": {}}}));
     assert!(matches!(call, Part::FunctionCall { .. }), "{call:?}");
     assert!(matches!(part(&json!({"text": "Hello"})), Part::Text { .. }));
+    let silent = part(&json!({"codeExecutionResult": {"outcome": "OUTCOME_OK"}}));
+    assert!(matches!(silent, Part::CodeExecutionResult { .. }), "{silent:?}");
 }
