@@ -17,10 +17,12 @@ use tokio::sync::{Mutex, RwLock};
 use tokio::time::timeout;
 
 mod credential_file;
+mod file_read;
 
 pub use credential_file::CredentialFileAuth;
 
 use credential_file::{check_universe, parse_error, read_reply, require_https, send};
+use file_read::read_credentials;
 
 const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
@@ -344,8 +346,9 @@ impl ServiceAccountAuth {
     /// Returns an error when the file cannot be read, the JSON payload is
     /// malformed, or its token address does not use HTTPS.
     pub async fn from_file(path: impl AsRef<Path>) -> Result<Self> {
-        let key_data =
-            fs::read_to_string(path).await.context("Failed to read service account key file")?;
+        let key_data = read_credentials(path.as_ref())
+            .await
+            .context("Failed to read service account key file")?;
 
         Self::from_json(&key_data).await
     }
@@ -453,7 +456,7 @@ impl ApplicationDefaultCredentials {
     /// Propagates errors encountered while initializing the HTTP client.
     pub async fn new() -> Result<Self> {
         let file = match credential_file::well_known_file() {
-            Some(path) => match CredentialFileAuth::from_file(&path).await {
+            Some(path) => match CredentialFileAuth::from_well_known_file(&path).await {
                 // Only a file that is not there leaves the choice to the next source.
                 Err(error) if is_missing(&error) && is_absent(&path).await => None,
                 file => Some(file.map_err(|error| format!("{error:#}"))),
@@ -1098,6 +1101,64 @@ mod tests {
             assert!(error.contains("Failed to read credential file"), "{error}");
         }
         assert!(!asked.exists(), "the gcloud CLI was asked");
+    }
+
+    /// Run `test` with a pipe that nobody writes to, and stop its runtime.
+    #[cfg(unix)]
+    fn with_a_silent_pipe<T, F>(test: impl FnOnce(std::path::PathBuf) -> F + Send + 'static) -> T
+    where
+        T: Send + 'static,
+        F: Future<Output = T>,
+    {
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime =
+                tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let result = runtime.block_on(async {
+                let _guard = ENV_LOCK.lock().await;
+                reset_env();
+                let directory = tempfile::tempdir().unwrap();
+                let pipe = directory.path().join("application_default_credentials.json");
+                assert!(Command::new("mkfifo").arg(&pipe).status().await.unwrap().success());
+                let result = test(pipe).await;
+                reset_env();
+                result
+            });
+            // This waits for all blocking work of the runtime.
+            drop(runtime);
+            done.send(result).unwrap();
+        });
+        result.recv_timeout(Duration::from_secs(20)).expect("a call or the runtime hangs")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_place_of_the_gcloud_file_holds_up_nobody() {
+        let (error, explicit) = with_a_silent_pipe(|pipe| async move {
+            env::set_var("CLOUDSDK_CONFIG", pipe.parent().unwrap());
+            let adc = ApplicationDefaultCredentials::new().await.unwrap();
+            let error = format!("{:#}", adc.get_token().await.unwrap_err());
+            env::set_var("GOOGLE_ACCESS_TOKEN", "env-token");
+            let adc = ApplicationDefaultCredentials::new().await.unwrap();
+            (error, adc.get_token().await.unwrap())
+        });
+        assert!(error.contains("not a regular file"), "{error}");
+        assert_eq!(explicit, "env-token");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_named_file_that_does_not_answer_is_an_error() {
+        let errors = with_a_silent_pipe(|pipe| async move {
+            // Time jumps to the next deadline.
+            tokio::time::pause();
+            let file = CredentialFileAuth::from_file(&pipe).await.err().unwrap();
+            let key = ServiceAccountAuth::from_file(&pipe).await.err().unwrap();
+            [file, key].map(|error| format!("{error:#}"))
+        });
+        for error in errors {
+            assert!(error.contains("no answer within 30 seconds"), "{error}");
+        }
     }
 
     #[tokio::test]
