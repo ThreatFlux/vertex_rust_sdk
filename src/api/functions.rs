@@ -6,18 +6,38 @@ use crate::models::{GenerateContentRequest, GenerateContentResponse};
 use crate::types::{Content, FunctionCall, FunctionDeclaration, FunctionResponse, Part, Tool};
 use serde_json::Value;
 
-/// Whether an entry of the tools has a tool in it. The tool itself can be one that
-/// this version does not know, but functions need to be declared with a name.
+/// Whether an entry of the tools has a tool in it, and nothing malformed. The tool
+/// itself can be one that this version does not know.
 fn names_a_tool(tool: &Tool) -> bool {
     let tool = serde_json::to_value(tool).unwrap_or_default();
-    // The API reads both spellings of a name.
-    let functions =
-        ["functionDeclarations", "function_declarations"].iter().filter_map(|name| tool.get(name));
+    tool.as_object().is_some_and(|fields| {
+        let mut tools = fields.iter().filter(|(_, tool)| !tool.is_null());
+        tools.all(|(name, tool)| is_well_formed(name, tool)) && fields.values().any(is_filled)
+    })
+}
+
+/// Whether a tool that this version knows has the right shape. Its options are
+/// left to the API, which can have newer ones.
+fn is_well_formed(name: &str, tool: &Value) -> bool {
     let declared =
         |function: &Value| function["name"].as_str().is_some_and(|name| !name.trim().is_empty());
-    let mut functions = functions.filter(|functions| !functions.is_null());
-    functions.all(|functions| functions.as_array().is_some_and(|list| list.iter().all(declared)))
-        && tool.as_object().is_some_and(|fields| fields.values().any(is_filled))
+    // The API reads both spellings of a name.
+    match name.replace('_', "").to_ascii_lowercase().as_str() {
+        "functiondeclarations" => {
+            tool.as_array().is_some_and(|functions| functions.iter().all(declared))
+        }
+        "codeexecution"
+        | "computeruse"
+        | "enterprisewebsearch"
+        | "exaaisearch"
+        | "googlemaps"
+        | "googlesearch"
+        | "googlesearchretrieval"
+        | "parallelaisearch"
+        | "retrieval"
+        | "urlcontext" => tool.is_object(),
+        _ => true,
+    }
 }
 
 /// Every tool is an object, or a list of them.

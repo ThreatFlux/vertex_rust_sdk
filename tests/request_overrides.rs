@@ -188,6 +188,9 @@ async fn function_calls_need_a_list_of_tools_after_overrides() {
         json!([{"googleSearch": null}]),
         json!([{"googleSearch": true}]),
         json!([{"newTool": [null]}]),
+        json!([{"googleSearch": [{}]}]),
+        json!([{"google_search": [{}]}]),
+        json!([{"googleSearch": [{}], "newTool": {}}]),
         json!([{"googleSearch": {}}, null]),
     ] {
         let request = GenerateContentRequest::new("Hi")
@@ -197,10 +200,18 @@ async fn function_calls_need_a_list_of_tools_after_overrides() {
         assert!(error.to_string().contains("No tools defined"), "{error}");
     }
     none.assert_async().await;
+}
 
-    // Tools that only have a JSON form still count.
+#[tokio::test]
+async fn function_calls_send_well_formed_tools_as_they_are() {
+    let mut server = Server::new_async().await;
+    let client = client(&server).await;
+    // This includes tools and options that only have a JSON form.
     for tools in [
         json!([{"newTool": {}}]),
+        json!([{"newTool": [{}]}]),
+        json!([{"googleSearch": {}}]),
+        json!([{"google_search": {}}, {"urlContext": {"newOption": 1}}]),
         json!([{"newTool": {}, "functionDeclarations": null}]),
         json!([{"functionDeclarations": [{"name": "add", "newField": 1}]}]),
     ] {
@@ -211,6 +222,31 @@ async fn function_calls_need_a_list_of_tools_after_overrides() {
         client.generate_with_functions("gemini-3.8-flash", &request).await.unwrap();
         mock.assert_async().await;
     }
+}
+
+/// A known tool that is a list instead of an object is refused, whichever it is.
+#[tokio::test]
+async fn every_known_tool_needs_its_shape() {
+    let mut server = Server::new_async().await;
+    let none = server.mock("POST", Matcher::Any).expect(0).create_async().await;
+    let client = client(&server).await;
+    for name in [
+        "codeExecution",
+        "computerUse",
+        "enterpriseWebSearch",
+        "exaAiSearch",
+        "googleMaps",
+        "googleSearch",
+        "googleSearchRetrieval",
+        "parallelAiSearch",
+        "retrieval",
+        "urlContext",
+    ] {
+        let tools = json!([{name: [{}]}]);
+        let request = GenerateContentRequest::new("Hi").with_extra("tools", tools);
+        client.generate_with_functions("gemini-3.8-flash", &request).await.unwrap_err();
+    }
+    none.assert_async().await;
 }
 
 #[test]
