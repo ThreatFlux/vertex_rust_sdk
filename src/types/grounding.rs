@@ -20,8 +20,8 @@ pub struct GoogleSearchTool {
 impl GoogleSearchTool {
     /// Search the web with the service's defaults.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self { exclude_domains: Vec::new(), blocking_confidence: None, search_types: None }
     }
 
     /// Leave a domain out of the search results.

@@ -262,7 +262,7 @@ impl Tool {
 
     /// Create a Google Search tool.
     #[must_use]
-    pub fn google_search() -> Self {
+    pub const fn google_search() -> Self {
         Self::google_search_with(GoogleSearchTool::new())
     }
 
@@ -281,7 +281,7 @@ impl Tool {
         since = "2.0.0",
         note = "use `Tool::google_search_with`; the service has no attribution option"
     )]
-    pub fn google_search_with_config(_config: GroundingConfig) -> Self {
+    pub const fn google_search_with_config(_config: GroundingConfig) -> Self {
         Self::google_search()
     }
 

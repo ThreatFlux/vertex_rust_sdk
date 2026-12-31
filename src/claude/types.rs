@@ -1,3 +1,4 @@
+pub use super::citations::Citation;
 use super::request_parts::SystemPrompt;
 pub use super::tools::{
     RequestTool, Tool, WebSearchLocationType, WebSearchTool, WebSearchToolType,
