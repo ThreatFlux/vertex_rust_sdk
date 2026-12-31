@@ -4,6 +4,7 @@ use crate::client::{effective_model_name, VertexClient};
 use crate::error::{Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
 use crate::models::{GenerateContentRequest, GenerateContentResponse, GenerateContentSegment};
+use crate::types::GenerationConfig;
 use serde::{de::DeserializeOwned, Serialize};
 use std::borrow::Cow;
 
@@ -187,6 +188,15 @@ impl Serialize for SegmentRequest<'_> {
     }
 }
 
+const SAMPLING_OPTIONS: [&str; 3] = ["temperature", "topP", "topK"];
+
+fn has_sampling(config: &GenerationConfig) -> bool {
+    config.temperature.is_some()
+        || config.top_p.is_some()
+        || config.top_k.is_some()
+        || SAMPLING_OPTIONS.iter().any(|name| config.extra.contains_key(*name))
+}
+
 fn prepare_generation_request<'a>(
     descriptor: &ModelDescriptor,
     request: &'a GenerateContentRequest,
@@ -207,14 +217,13 @@ fn prepare_generation_request<'a>(
     if !ignores_sampling {
         return Ok(Cow::Borrowed(request));
     }
-    if single_candidate && config.candidate_count.is_some_and(|count| count != 1) {
+    // A count that is not a whole number stays among the other options.
+    let refused = config.extra.contains_key("candidateCount")
+        || config.candidate_count.is_some_and(|count| count != 1);
+    if single_candidate && refused {
         return Err(VertexError::configuration(format!("{model} only returns one candidate")));
     }
-    if config.temperature.is_none()
-        && config.top_p.is_none()
-        && config.top_k.is_none()
-        && (!single_candidate || config.candidate_count.is_none())
-    {
+    if !has_sampling(config) && (!single_candidate || config.candidate_count.is_none()) {
         return Ok(Cow::Borrowed(request));
     }
 
@@ -222,6 +231,7 @@ fn prepare_generation_request<'a>(
     config.temperature = None;
     config.top_p = None;
     config.top_k = None;
+    config.extra.retain(|name, _| !SAMPLING_OPTIONS.contains(&name.as_str()));
     if single_candidate {
         config.candidate_count = None;
     }
@@ -233,9 +243,7 @@ fn prepare_generation_request<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        AuthProvider, FinishReason, FunctionDeclaration, GenerationConfig, ThinkingLevel, Tool,
-    };
+    use crate::{AuthProvider, FinishReason, FunctionDeclaration, ThinkingLevel, Tool};
     use mockito::{Matcher, Server};
     use serde_json::json;
 

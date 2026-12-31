@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::unique_fields::{settle_fields, unique_fields};
+use crate::unique_fields::{debug_without_values, settle_fields, unique_fields};
 
 /// Thinking levels supported by Gemini models with thinking mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,7 +302,9 @@ pub struct ManualRoutingMode {
 }
 
 /// Generation configuration for content generation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Debug output shows only the names of [`Self::extra`].
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(remote = "Self")]
 pub struct GenerationConfig {
     /// Temperature for randomness (0.0 to 1.0).
@@ -413,6 +415,34 @@ pub struct GenerationConfig {
 }
 
 unique_fields!(GenerationConfig, extra);
+debug_without_values!(
+    GenerationConfig {
+        temperature,
+        top_p,
+        top_k,
+        max_output_tokens,
+        stop_sequences,
+        candidate_count,
+        response_mime_type,
+        response_schema,
+        thinking_config,
+        response_modalities,
+        image_config,
+        speech_config,
+        audio_transcription_config,
+        response_format,
+        response_json_schema,
+        media_resolution,
+        seed,
+        presence_penalty,
+        frequency_penalty,
+        response_logprobs,
+        logprobs,
+        routing_config,
+        audio_timestamp
+    },
+    extra
+);
 
 impl Default for GenerationConfig {
     fn default() -> Self {

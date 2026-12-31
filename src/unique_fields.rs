@@ -2,6 +2,7 @@
 
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
+use std::fmt;
 
 /// Implement serde's traits for a type whose last field is a flattened map.
 ///
@@ -43,7 +44,45 @@ macro_rules! settle_fields {
     };
 }
 
-pub(crate) use {settle_fields, unique_fields};
+/// Implement `Debug` for a type with a map of other fields.
+///
+/// The map can hold a credential, so its values are left out. The compiler
+/// asks for every field of the type here.
+macro_rules! debug_without_values {
+    ($type:ident { $($field:ident),+ $(,)? }, $map:ident) => {
+        impl std::fmt::Debug for $type {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let Self { $($field,)+ $map } = self;
+                f.debug_struct(stringify!($type))
+                    $(.field(stringify!($field), $field))+
+                    .field(stringify!($map), &crate::unique_fields::FieldNames::of($map.keys()))
+                    .finish()
+            }
+        }
+    };
+}
+
+pub(crate) use {debug_without_values, settle_fields, unique_fields};
+
+/// Debug output for fields that can hold a credential: their names, without any
+/// values.
+pub struct FieldNames<'a>(Vec<&'a String>);
+
+impl<'a> FieldNames<'a> {
+    pub fn of(names: impl Iterator<Item = &'a String>) -> Self {
+        Self(names.collect())
+    }
+
+    pub fn of_json(value: &'a Value) -> Self {
+        Self::of(value.as_object().into_iter().flat_map(serde_json::Map::keys))
+    }
+}
+
+impl fmt::Debug for FieldNames<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map().entries(self.0.iter().map(|name| (name, "[REDACTED]"))).finish()
+    }
+}
 
 /// The typed form of a value, unless that form would lose something.
 pub fn fitting<T: DeserializeOwned + Serialize>(value: &Value) -> Option<T> {

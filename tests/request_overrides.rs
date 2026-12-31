@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::convert::Infallible;
 use threatflux_vertex_rust_sdk::claude::{CitationsConfig, MessageRequest, ToolChoice};
 use threatflux_vertex_rust_sdk::types::{FunctionDeclaration, GenerationConfig, Tool};
-use threatflux_vertex_rust_sdk::GenerateContentRequest;
+use threatflux_vertex_rust_sdk::{CountTokensRequest, GenerateContentRequest};
 
 const PARENT: &str = "projects/test-project/locations/global";
 
@@ -111,6 +111,55 @@ async fn model_rules_apply_to_overrides_too() {
     let server = Server::new_async().await;
     let client = client(&server).await;
     client.generate_content("gemini-3.8-flash", &request).await.unwrap_err();
+}
+
+#[tokio::test]
+async fn model_rules_apply_next_to_unfamiliar_options() {
+    let resolution = "MEDIA_RESOLUTION_NEW";
+    let options = |count: Value| json!({"candidateCount": count, "temperature": 0.3, "mediaResolution": resolution});
+    let mut server = Server::new_async().await;
+    let body = json!({
+        "contents": [{"role": "user", "parts": [{"text": "Hi"}]}],
+        "generationConfig": {"mediaResolution": resolution}
+    });
+    let mock = generate(&mut server, "gemini-3.8-flash", body, answer()).await;
+    let client = client(&server).await;
+    let send = async |count: Value| {
+        let request =
+            GenerateContentRequest::new("Hi").with_extra("generationConfig", options(count));
+        client.generate_content("gemini-3.8-flash", &request).await
+    };
+    send(json!(1)).await.unwrap();
+    for count in [json!(2), json!("2")] {
+        let error = send(count).await.unwrap_err();
+        assert!(error.to_string().contains("only returns one candidate"), "{error}");
+    }
+    mock.assert_async().await;
+}
+
+#[test]
+fn debug_output_shows_only_the_names_of_overrides() {
+    const KEY: &str = "synthetic-value-for-tests";
+    let tools = json!([{"newSearch": {"key": KEY}}, {"exaAiSearch": {"apiKey": KEY}}]);
+    let request = GenerateContentRequest::new("Hi")
+        .with_generation_config(GenerationConfig::default().with_extra("newOption", json!(KEY)))
+        .with_extra("tools", tools.clone());
+    let count = CountTokensRequest::from(&request);
+    assert_eq!(serde_json::to_value(&count).unwrap()["tools"], tools);
+    let raw = CountTokensRequest {
+        extra: [("tools".to_string(), tools.clone())].into(),
+        ..CountTokensRequest::new("Hi")
+    };
+    let claude = MessageRequest::new().with_param("tools", tools);
+    for debug in [
+        format!("{request:?}"),
+        format!("{request:#?}"),
+        format!("{count:?}"),
+        format!("{raw:?}"),
+        format!("{claude:?}"),
+    ] {
+        assert!(debug.contains("tools") && !debug.contains(KEY), "{debug}");
+    }
 }
 
 #[tokio::test]

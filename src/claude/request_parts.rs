@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use crate::unique_fields::settle_fields;
+use crate::unique_fields::{debug_without_values, settle_fields};
 
 use super::types::{CacheControl, ContentBlock, DocumentSource, MessageRequest, RequestTool};
 
@@ -139,6 +139,29 @@ impl RequestTool {
         self.with_field("cache_control", to_value(cache_control))
     }
 }
+
+debug_without_values!(
+    MessageRequest {
+        anthropic_version,
+        max_tokens,
+        messages,
+        system,
+        temperature,
+        top_p,
+        top_k,
+        stop_sequences,
+        stream,
+        tools,
+        tool_choice,
+        thinking,
+        metadata,
+        cache_control,
+        beta,
+        output_config,
+        citations
+    },
+    extra_params
+);
 
 impl MessageRequest {
     /// Set the system prompt as text blocks, for example to cache part of it.

@@ -379,7 +379,10 @@ impl CitationsConfig {
 }
 
 /// Request payload for Claude via the Vertex Anthropic endpoint.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// Debug output shows only the names of [`Self::extra_params`], because its
+/// values can hold a credential.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self")]
 pub struct MessageRequest {
     #[serde(rename = "anthropic_version")]

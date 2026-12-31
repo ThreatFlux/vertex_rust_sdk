@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+use crate::unique_fields::FieldNames;
+
 use super::builtin_tools::{
-    ComputerUseTool, EnterpriseWebSearchTool, ExaAiSearchTool, FieldNames, GoogleMapsTool,
+    ComputerUseTool, EnterpriseWebSearchTool, ExaAiSearchTool, GoogleMapsTool,
     ParallelAiSearchTool, RetrievalConfig, RetrievalTool, UrlContextTool,
 };
 use super::code_execution::CodeExecutionTool;
@@ -134,7 +136,7 @@ impl fmt::Debug for Tool {
             }
             Self::ExaAiSearch { exa_ai_search } => ("ExaAiSearch", exa_ai_search),
             Self::Other(tool) => {
-                return f.debug_tuple("Other").field(&FieldNames(tool.as_object())).finish()
+                return f.debug_tuple("Other").field(&FieldNames::of_json(tool)).finish()
             }
         };
         f.debug_tuple(name).field(tool).finish()

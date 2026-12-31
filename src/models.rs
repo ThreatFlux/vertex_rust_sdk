@@ -6,7 +6,7 @@ use crate::types::{
     GroundingSupport, ModalityTokenCount, Part, PromptFeedback, RequestMetadata, SafetySetting,
     Tool, ToolConfig, UsageMetadata,
 };
-use crate::unique_fields::{settle_fields, unique_fields};
+use crate::unique_fields::{debug_without_values, fitting, settle_fields, unique_fields};
 use crate::Timestamp;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::borrow::Cow;
@@ -19,7 +19,10 @@ pub use crate::api::models::{
 };
 
 /// Request to generate content
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+///
+/// Debug output shows only the names of [`Self::extra`], because its values can
+/// hold a credential.
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(remote = "Self")]
 pub struct GenerateContentRequest {
     /// Input content
@@ -71,6 +74,26 @@ pub struct GenerateContentRequest {
 
 unique_fields!(GenerateContentRequest, extra);
 unique_fields!(CountTokensRequest, extra);
+debug_without_values!(
+    GenerateContentRequest {
+        contents,
+        generation_config,
+        tools,
+        safety_settings,
+        system_instruction,
+        cached_content,
+        tool_config,
+        labels,
+        model_armor_config,
+        output_config,
+        metadata,
+    },
+    extra
+);
+debug_without_values!(
+    CountTokensRequest { contents, system_instruction, tools, generation_config },
+    extra
+);
 
 impl GenerateContentRequest {
     /// Create a new request with a single text prompt
@@ -260,8 +283,6 @@ impl GenerateContentRequest {
         let mut request = self.clone();
         settle_fields!(request.extra, {
             "contents" => contents,
-            "generationConfig" => generation_config,
-            "tools" => tools,
             "safetySettings" => safety_settings,
             "systemInstruction" => system_instruction,
             "cachedContent" => cached_content,
@@ -270,6 +291,18 @@ impl GenerateContentRequest {
             "modelArmorConfig" => model_armor_config,
             "outputConfig" => output_config,
         });
+        // These two types can hold JSON that they do not know, so they always fit.
+        if let Some(serde_json::Value::Array(tools)) = request.extra.get("tools") {
+            let tool = |json| fitting(json).unwrap_or_else(|| Tool::Other(json.clone()));
+            request.tools = Some(tools.iter().map(tool).collect());
+            request.extra.remove("tools");
+        }
+        if let Some(serde_json::Value::Object(options)) = request.extra.get("generationConfig") {
+            let extra = options.clone().into_iter().collect();
+            request.generation_config =
+                Some(GenerationConfig { extra, ..GenerationConfig::model_defaults() });
+            request.extra.remove("generationConfig");
+        }
         if let Some(config) = &mut request.generation_config {
             config.settle();
         }
@@ -642,7 +675,10 @@ impl GenerateContentResponse {
 /// the request that you plan to send, because they count too. Use
 /// [`VertexClient::count_request_tokens`](crate::VertexClient::count_request_tokens)
 /// to count a [`GenerateContentRequest`].
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+///
+/// Debug output shows only the names of [`Self::extra`], because its values can
+/// hold a credential.
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct CountTokensRequest {
     /// Input content
