@@ -956,14 +956,18 @@ mod tests {
             futures_util::future::join_all((0..3).map(|_| adc.get_token())).await
         });
         let started = || std::fs::read_to_string(&pids).unwrap_or_default();
-        while !started().ends_with('\n') {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let launch = timeout(Duration::from_secs(10), async {
+            while !started().ends_with('\n') {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let launched = launch.await.is_ok();
         // From here on, time jumps to the next deadline.
         tokio::time::pause();
         let results = calls.await.unwrap();
         tokio::time::resume();
         env::set_var("PATH", path);
+        assert!(launched, "the CLI did not start: {results:?}");
         (results, started().lines().map(ToString::to_string).collect())
     }
 

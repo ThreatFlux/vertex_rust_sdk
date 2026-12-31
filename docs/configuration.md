@@ -86,7 +86,8 @@ standard OAuth error code such as `invalid_grant`, and never the rest of the rep
 
 Each step of a sign-in, such as a request, the gcloud CLI or reading a subject
 token file, has 30 seconds. After that it counts as failed. When a renewal fails,
-calls keep using the current token until it expires.
+calls keep using the current token until it expires. A subject token file has to
+be a regular file or a link to one, not a pipe.
 
 ### Local gcloud behavior
 

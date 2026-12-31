@@ -142,32 +142,35 @@ async fn unsupported_files_say_why() {
     assert!(format!("{missing:#}").contains("/nonexistent/key.json"));
 }
 
-/// A pipe that nobody writes to stands for a volume that does not answer.
+/// Nobody writes to the pipe, so a read would never end.
 #[cfg(unix)]
-#[tokio::test]
-async fn a_subject_token_file_that_does_not_answer_is_an_error() {
-    use std::time::Duration;
+#[test]
+fn a_pipe_as_the_subject_token_file_is_an_error() {
+    use std::{process::Command, sync::mpsc, thread, time::Duration};
     use threatflux_vertex_rust_sdk::AuthProvider;
 
-    let mut server = Server::new_async().await;
-    let exchange = server.mock("POST", "/token").expect(0).create_async().await;
     let directory = tempfile::tempdir().unwrap();
     let pipe = directory.path().join("token");
-    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
-    let file = external(&format!("{}/token", server.url()), &json!({"file": pipe}));
-    let auth = load(&file).await.unwrap();
-
-    let call = tokio::spawn(async move { auth.get_token().await });
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(31)).await;
-    tokio::time::resume();
-    let result = tokio::time::timeout(Duration::from_secs(5), call).await;
-    // The runtime cannot stop before the read ends.
-    std::fs::write(&pipe, "").unwrap();
-
-    let error = format!("{:#}", result.expect("the call still waits").unwrap().unwrap_err());
-    assert!(error.contains("Failed to read subject token"), "{error}");
-    assert!(error.contains("no answer within 30 seconds"), "{error}");
-    exchange.assert_async().await;
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let (done, errors) = mpsc::channel();
+    thread::spawn(move || {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let results = runtime.block_on(async {
+            let file = external("https://sts.googleapis.com/v1/token", &json!({"file": pipe}));
+            let auth = load(&file).await.unwrap();
+            let mut results = Vec::new();
+            for _ in 0..3 {
+                results.push(format!("{:#}", auth.get_token().await.unwrap_err()));
+            }
+            results
+        });
+        // This waits for all blocking work of the runtime.
+        drop(runtime);
+        done.send(results).unwrap();
+    });
+    let errors = errors.recv_timeout(Duration::from_secs(10)).expect("a call or the runtime hangs");
+    for error in errors {
+        assert!(error.contains("Failed to read subject token"), "{error}");
+        assert!(error.contains("not a regular file"), "{error}");
+    }
 }
