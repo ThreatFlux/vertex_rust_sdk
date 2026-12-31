@@ -195,9 +195,10 @@ it on by itself.
 ## Explicit configuration
 
 Construct `Config` directly when deployment configuration should not come from
-ambient environment variables. Values that you set there win. Only a base URL or a
-Claude location that you leave out still comes from `VERTEX_BASE_URL`,
-`VERTEX_ANTHROPIC_LOCATION` or `VERTEX_ANTHROPIC_REGION`:
+ambient environment variables. Values that you set there win. Only a retry count, a
+base URL or a Claude location that you leave out still comes from
+`VERTEX_MAX_RETRIES`, `VERTEX_BASE_URL`, `VERTEX_ANTHROPIC_LOCATION` or
+`VERTEX_ANTHROPIC_REGION`:
 
 ```rust,no_run
 use threatflux_vertex_rust_sdk::{config::Config, VertexClient};
@@ -308,8 +309,8 @@ Some error variants include provider response bodies. Those bodies can contain
 request details or sensitive model output, so redact them before logging or
 returning them to end users.
 
-The library emits limited `log` and `tracing` events at selected streaming
-paths. `Config::debug` does not install a logger or subscriber; applications
+The library emits a few `log` and `tracing` events, for Claude requests, stream
+data that cannot be parsed and failed token renewals. `Config::debug` does not install a logger or subscriber; applications
 remain responsible for observability configuration and secret redaction.
 
 ## Base URL and network controls

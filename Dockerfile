@@ -3,17 +3,19 @@
 #
 # Build a fully static musl CLI and tini, then ship only those executables,
 # CA certificates and nonroot account data in distroless/static. No glibc,
-# zlib, GCC shared runtime, shell or package manager is shipped. Keep all
-# Cargo features: native TLS uses statically vendored OpenSSL; rustls remains
-# available too. Runtime trust roots are explicit for both TLS backends.
+# zlib, GCC shared runtime, shell or package manager is shipped: the CLI does
+# not need them, and leaving them out keeps their vulnerabilities out of the
+# image. Keep all Cargo features: native TLS uses statically vendored OpenSSL;
+# rustls remains available too. Runtime trust roots are explicit for both TLS
+# backends.
 # Repo-specific values are build ARGs; .github/workflows/docker.yml supplies
 # them from repository variables.
 #
 # Base images are pinned by digest for reproducibility (Scorecard
 # Pinned-Dependencies). Refresh with:
 #   docker buildx imagetools inspect <image> | awk '/^Digest:/{print $2}'
-# Dependabot refreshes the Rust builder; refresh the runtime digest with the
-# command above when it is updated.
+# Dependabot proposes base image updates; use the command above for any that it
+# misses.
 
 # Refresh trust data and its package provenance together. Distroless currently
 # has fixed CA data but stale package metadata; never globally dismiss the
@@ -78,7 +80,8 @@ COPY --chown=builder:builder . .
 FROM builder-source AS builder
 
 # An explicit target keeps host proc macros separate from target static flags.
-# Disable Rust's older bundled musl CRT: link the maintained Alpine libc.a.
+# Disable Rust's older bundled musl CRT: link the maintained Alpine libc.a. An
+# image scanner cannot see an outdated libc inside a static executable.
 # Keep only Rust's LLVM unwinder in a separate search path (never bundled libc).
 # Prove the selected archive from the link map and reject dynamic dependencies.
 RUN rustc --version --verbose && cargo --version && \

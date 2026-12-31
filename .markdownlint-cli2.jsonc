@@ -11,8 +11,6 @@
     "CLI.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
-    "docs/**/*.md",
-    "!docs/gap_analysis_mar_2026.md",
-    "!docs/TEMPLATE_BOOTSTRAP_CHECKLIST.md"
+    "docs/**/*.md"
   ]
 }

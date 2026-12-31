@@ -9,10 +9,9 @@ from provider model catalogs, quotas, and regional availability.
 > handling for the operation. It does not mean every model supports that
 > operation or that a project is entitled to use it.
 
-Last updated **2026-12-29** for release 2.0. The [feature
-audit](sdk-feature-audit.md) of 2026-10-05 compares this surface with the
-provider schemas and shows which of its findings are fixed. The [2.0 migration
-guide](2.0-migration.md) lists the breaking changes.
+The [2.0 migration guide](2.0-migration.md) lists the breaking changes of
+release 2.0. See also the [known limitations](#known-limitations) and
+[scope boundaries](#scope-boundaries).
 
 ## Implemented surface
 
@@ -30,7 +29,7 @@ guide](2.0-migration.md) lists the breaking changes.
 | Token counting | `count_request_tokens`, `CountTokensRequest`, `count_tokens`, `count_text_tokens`, `compute_tokens` | `:countTokens`, `:computeTokens` | `count_request_tokens` includes the system instruction, tools and generation configuration, but not cached content. `compute_tokens` returns the tokens of a text. `claude_count_tokens` counts Claude requests |
 | Chat helpers | `ChatMessage`, `ChatConversation`, `chat_impl`, `chat_with_context`, `stream_chat` | Generation endpoints | Text conversation helpers. System messages go into the system instruction. The history keeps only text, not thought signatures or other parts; keep your own `Content` list for those |
 | Context caching | `CachedContent`, `CacheApi`, `VertexClient::cache` | `cachedContents` resources | Create, get, list, update and delete. A cache needs a model and is created in the location that serves it. Methods take full names or IDs, and `list_caches_in` lists another location, and `list_caches_for_model` the place of a model's caches |
-| Model information | `ModelsApi`, `ModelDescriptor`, `ModelInfo` | Publisher model and project location resources | Service listing and lookup with version, launch stage, state and actions, plus built-in tables. A full model path loses its project and location |
+| Model information | `ModelsApi`, `ModelDescriptor`, `ModelInfo` | Publisher model and project location resources | Service listing and lookup with version, launch stage, state and actions, plus built-in tables |
 | Claude on Vertex | `claude::MessageRequest`, `claude_message`, `claude_stream` | `:rawPredict` and `:streamRawPredict` | Hosted messages and SSE, including adaptive thinking effort, multi-region endpoints, citations and detailed usage. Unknown blocks and events are kept as JSON. Blocks and tools take cache settings and any other field; `claude_count_tokens` counts a request |
 | Gemini Live | `connect_live`, `LiveSession` | `BidiGenerateContent` WebSocket | Send and receive Vertex Live JSON messages |
 | Interactions | `create_interaction`, `create_interaction_stream`, `stream_interaction`, `get_interaction`, `cancel_interaction`, `delete_interaction` | `interactions` | JSON calls, for example for Gemini Omni and Lyria 3. A broken stream can continue after the last event received |
@@ -60,6 +59,8 @@ The implementation lives primarily in [`src/client.rs`](../src/client.rs),
 - A full
   `projects/{project}/locations/{location}/publishers/{publisher}/models/{model}`
   resource path.
+- `projects/{project}/locations/{location}/endpoints/{endpoint}`, the endpoint of
+  a tuned model.
 
 Publisher inference is a convenience, not validation against a live provider
 catalog. Use an explicit publisher path when inference would be ambiguous.
@@ -85,6 +86,29 @@ When you build requests or replies with struct literals, end them with
 fields. Use `Part` accessors when reading text, media, and tool calls so signed and
 annotated parts are handled alongside plain parts.
 
+## Known limitations
+
+- **Streams:** The buffer for one server-sent event has no size limit. A stream
+  that closes early ends without an error, so check for a finish reason, or for
+  `StreamEvent::MessageStop` with Claude.
+- **Finish reasons:** A reason that the SDK does not know becomes
+  `FinishReason::Unknown` and loses its name.
+- **Embeddings:** Except for Embedding 2, `embed` puts all instances into one
+  `:predict` call without checking how many the model accepts.
+- **Thinking budgets:** `ThinkingConfig::with_budget` limits the value to 0 to
+  32,768 tokens for every model.
+- **Function calling:** `execute_function_calling_flow` makes one follow-up
+  request. `FunctionDeclaration` has no field for a JSON Schema besides
+  `parameters`, and partial arguments and multimodal function results have no
+  typed fields.
+- **Model listing:** There are no list filters or views, and you follow page tokens
+  yourself.
+- **Claude output:** `claude::OutputConfig` cannot hold an effort without a format.
+  Set the effort with `claude::ThinkingConfig::adaptive`.
+- **Claude token counting:** `claude_count_tokens` does not check for tools and
+  sources that the endpoint refuses.
+- **Sign-in:** A cached token that the service rejects is used until it expires.
+
 ## Scope boundaries
 
 The following Vertex AI product areas do not currently have first-class client
@@ -101,16 +125,9 @@ operations in this crate:
 
 Vertex Cloud API keys/express mode and Gemini Developer API keys are distinct
 surfaces. Developer API Files operations are not implied by Vertex multimodal
-parts. Claude direct-API features unavailable on Vertex are not missing Vertex
-operations; see the [audit's scope boundaries](sdk-feature-audit.md#scope-boundaries-and-historical-claims).
+parts. Claude direct-API features that Vertex does not offer, such as Files, Message
+Batches and the Admin API, are not missing Vertex operations.
 
 Open a focused [feature request](https://github.com/ThreatFlux/vertex_rust_sdk/issues/new?template=feature_request.yml)
 when a missing operation belongs in this SDK. Include the provider endpoint,
 request/response shape, intended error behavior, and a test strategy.
-
-## Historical analysis
-
-[`gap_analysis_mar_2026.md`](gap_analysis_mar_2026.md) is retained as a dated
-project-planning snapshot. It is not the current support contract. This page,
-the public Rust API, and compile-tested examples are authoritative for SDK
-coverage.

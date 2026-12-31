@@ -1,18 +1,31 @@
-# Vertex AI Chat CLI
+# Command-line programs
 
-Interactive command-line chat interface for testing the Vertex AI SDK. The
-`vertex` and `vertex-test` programs are described
-[at the end](#other-command-line-programs).
+The `cli` feature builds three programs. This guide covers `vertex-chat`, an
+interactive chat, and then the main commands of
+[`vertex` and `vertex-test`](#other-command-line-programs).
 
-## Build
+## Contents
+
+- [Install](#install)
+- [Requirements](#requirements)
+- [Usage](#usage)
+- [Command-line options](#command-line-options)
+- [Interactive commands](#interactive-commands)
+- [Examples](#examples)
+- [Token usage](#token-usage)
+- [Troubleshooting](#troubleshooting)
+- [Limits](#limits)
+- [Other command-line programs](#other-command-line-programs)
+
+## Install
 
 ```bash
-# Build the CLI with optional features
-cargo build --bin vertex-chat --features cli
-
-# Or build in release mode for better performance
-cargo build --release --bin vertex-chat --features cli
+cargo install --locked threatflux-vertex-rust-sdk --features cli
 ```
+
+The examples below run `vertex-chat` from a clone of the repository with
+`cargo run --bin vertex-chat --features cli --`. With the installed program, use
+`vertex-chat` instead.
 
 ## Requirements
 
@@ -37,22 +50,24 @@ See the [authentication guide](docs/configuration.md#authentication) for the
 exact order, the supported file types, quota projects, and secret-handling
 cautions.
 
-### Project Configuration
+### Project configuration
 
 ```bash
 export VERTEX_PROJECT="your-gcp-project-id"
 export VERTEX_LOCATION="us-central1"  # or your preferred region
 ```
 
+`vertex-chat` does not read `VERTEX_PROJECT_ID` or `VERTEX_REGION`.
+
 ## Usage
 
-### Basic Usage
+### Basic usage
 
 ```bash
 cargo run --bin vertex-chat --features cli -- --project your-project-id
 ```
 
-### With All Options
+### With all options
 
 ```bash
 cargo run --bin vertex-chat --features cli -- \
@@ -64,7 +79,7 @@ cargo run --bin vertex-chat --features cli -- \
   --system "You are a helpful assistant"
 ```
 
-### Using Environment Variables
+### Using environment variables
 
 If you've set `VERTEX_PROJECT` and `VERTEX_LOCATION`:
 
@@ -72,34 +87,39 @@ If you've set `VERTEX_PROJECT` and `VERTEX_LOCATION`:
 cargo run --bin vertex-chat --features cli
 ```
 
-## Command-Line Options
+## Command-line options
 
 ```text
 Options:
-  -p, --project <PROJECT>           Project ID
-  -l, --location <LOCATION>         Location/region [default: us-central1]
-  -m, --model <MODEL>               Model to use [default: gemini-3.8-flash]
-  -t, --temperature <TEMPERATURE>   Temperature (0.0 to 2.0) [default: 0.9]
-  -o, --max-tokens <MAX_TOKENS>     Max output tokens [default: 8192]
-  -s, --system <SYSTEM>             System instruction
-  -d, --debug                       Enable debug logging
-  -h, --help                        Print help
-  -V, --version                     Print version
+  -p, --project <PROJECT>          Project ID
+  -l, --location <LOCATION>        Location/region
+  -m, --model <MODEL>              Model to use [default: gemini-3.8-flash]
+  -t, --temperature <TEMPERATURE>  Temperature (0.0 to 2.0) [default: 0.9]
+  -o, --max-tokens <MAX_TOKENS>    Max output tokens [default: 8192]
+  -s, --system <SYSTEM>            System instruction
+  -d, --debug                      Enable debug logging
+  -h, --help                       Print help
+  -V, --version                    Print version
 ```
 
-## Interactive Commands
+Without `--project`, `vertex-chat` uses `VERTEX_PROJECT`. Without `--location`, it
+uses `VERTEX_LOCATION`, or `us-central1` when that is unset.
+
+## Interactive commands
 
 While chatting, you can use these commands:
 
 - `help` - Show available commands
 - `clear` - Clear conversation history
 - `stats` - Show conversation statistics
-- `temp` - Change temperature setting
+- `temp` or `temp 1.5` - Change the temperature
 - `quit` / `exit` / `bye` - Exit the chat
+
+Any message that starts with `temp` is read as the temperature command.
 
 ## Examples
 
-### Simple Chat
+### Simple chat
 
 ```text
 $ cargo run --bin vertex-chat --features cli
@@ -121,7 +141,7 @@ You: quit
 Goodbye!
 ```
 
-### With System Instruction
+### With a system instruction
 
 ````bash
 cargo run --bin vertex-chat --features cli -- \
@@ -137,7 +157,7 @@ with open('file.txt', 'r') as f:
 ```...
 ````
 
-### Adjusting Temperature
+### Adjusting the temperature
 
 ```text
 You: temp
@@ -152,7 +172,7 @@ The default model, `gemini-3.8-flash`, and other current Gemini models use the
 provider's sampling defaults. For them, the SDK leaves the temperature out of the
 request, so this setting has no effect.
 
-## Token Usage
+## Token usage
 
 The CLI displays token usage after each response:
 
@@ -161,12 +181,12 @@ The CLI displays token usage after each response:
 ```
 
 - **in**: Prompt tokens (your input + conversation history)
-- **out**: Completion tokens (model's response)
+- **out**: Tokens of the model's answer
 - **total**: Total tokens consumed
 
 ## Troubleshooting
 
-### Authentication Errors
+### Authentication errors
 
 ```text
 Error: Authentication failed: No credentials found. Set GOOGLE_ACCESS_TOKEN or
@@ -177,7 +197,7 @@ GOOGLE_APPLICATION_CREDENTIALS, or run gcloud auth application-default login.
 `GOOGLE_APPLICATION_CREDENTIALS` that cannot be loaded stops the CLI at the start
 instead.
 
-### Project Not Found
+### Project not found
 
 ```text
 Error: Project ID required (--project or VERTEX_PROJECT)
@@ -185,7 +205,7 @@ Error: Project ID required (--project or VERTEX_PROJECT)
 
 **Solution**: Provide project ID via `--project` flag or `VERTEX_PROJECT` environment variable.
 
-### Model Not Available
+### Model not available
 
 ```text
 Error: HTTP error: 404 - ...
@@ -196,7 +216,7 @@ in the selected location. Model catalogs change independently of the CLI. Use
 `vertex --project <PROJECT> models list` or your provider console to inspect
 current project availability, then pass the chosen ID with `--model`.
 
-### Rate Limiting
+### Rate limiting
 
 ```text
 Error: HTTP error: 429 - ...
@@ -204,9 +224,7 @@ Error: HTTP error: 429 - ...
 
 **Solution**: Wait a moment before continuing. Consider reducing request frequency.
 
-## Development
-
-### Enable Debug Logging
+### Debug output
 
 ```bash
 cargo run --bin vertex-chat --features cli -- --debug
@@ -215,75 +233,13 @@ cargo run --bin vertex-chat --features cli -- --debug
 This enables debug-level output for events the CLI and SDK emit. The SDK does
 not log every request, authentication step, or response body.
 
-### Build for Distribution
+## Limits
 
-```bash
-# Build optimized binary
-cargo build --release --bin vertex-chat --features cli
-
-# Binary location
-./target/release/vertex-chat --help
-```
-
-## Features
-
-- Multi-turn conversation history
-- Interactive commands and conversation statistics
-- Streaming output and token-usage reporting
-- Adjustable temperature and system instructions
-- Colorized status and error output
-
-## Architecture
-
-The CLI is built on top of `threatflux-vertex-rust-sdk` and demonstrates:
-
-- Client initialization with authentication
-- Request/response handling
-- Conversation history management
-- Error handling and recovery
-- Token usage monitoring
-
-See [`src/bin/chat.rs`](src/bin/chat.rs) for implementation details.
-
-## Streaming Support
-
-The CLI supports **real-time streaming** of responses. Tokens are displayed as they're generated, providing a more
-interactive experience.
-
-### How It Works
-
-The CLI automatically uses streaming by default. You'll see tokens appear in real-time as the model generates them:
-
-```text
-You: Write a short story about a robot
-Assistant: Once upon a time, in a world where technology and humanity
-intertwined seamlessly, there lived a robot named Unit-7X...
-```
-
-### Streaming Features
-
-- **Real-time token delivery**: Tokens appear immediately as generated
-- **Progress feedback**: See the model "thinking" in real-time
-- **Token usage tracking**: Final chunk includes complete usage statistics
-- **Error handling**: Graceful handling of network interruptions
-
-### Technical Details
-
-The streaming implementation uses Server-Sent Events (SSE) with the Vertex AI API:
-
-- URL parameter: `?alt=sse` enables SSE format
-- Incremental chunks: Each chunk contains a portion of the response
-- Final chunk: Includes `usageMetadata` with token counts
-
-## Additional Features
-
-- ✅ **Real-time streaming** (SSE-based)
-- Conversation save/load is not yet exposed by `vertex-chat`.
-- Multimodal attachments are not yet exposed by `vertex-chat`.
-- Function calling is available in the library and `vertex` CLI, not in the
-  interactive chat command loop.
-- Context caching is available in the library and `vertex` CLI, not in the
-  interactive chat command loop.
+- Answers are always streamed. When a stream fails, the message and the partial
+  answer are left out of the history.
+- There is no way to save or load a conversation, or to attach files.
+- Function calling and context caching are in the library and in `vertex`, not in
+  `vertex-chat`.
 
 ## Other command-line programs
 
@@ -292,6 +248,18 @@ the [configuration guide](docs/configuration.md), not `VERTEX_PROJECT`. Run them
 with `--help` for every option.
 
 ### `vertex`
+
+| Command | Purpose |
+| --- | --- |
+| `generate`, `stream` | Generate text, with JSON output, a cache, thinking or Google Search |
+| `chat` | Chat in the terminal |
+| `tokens` | Count the tokens of a text |
+| `cache` | Create, list, get, update and delete context caches |
+| `models` | List, look up and test models, and list locations |
+| `functions`, `code-exec`, `structured-output` | Call functions, run code or return structured data |
+| `system-test`, `structured-test`, `thinking-demo`, `grounding-demo` | Run built-in examples |
+| `config` | Show and check the configuration, or write a starter `.env` file |
+| `test` | Test sign-in and the main calls |
 
 #### Context caches
 
@@ -329,6 +297,9 @@ Gemini 2.5 models take `--thinking-budget` instead. The two options cannot be
 combined.
 
 ### `vertex-test`
+
+This program sends test requests: `auth`, `generate`, `stream`, `function`, `all`,
+`list-models`, `get-model`, `list-locations`, `test-default-model` and `check`.
 
 `vertex-test test-default-model` sends one prompt to the SDK's default model,
 `gemini-3.8-flash`. `--prompt` changes the prompt. The command used to be called

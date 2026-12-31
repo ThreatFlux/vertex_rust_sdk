@@ -5,7 +5,7 @@ import argparse
 from contextlib import contextmanager
 from itertools import zip_longest
 import re
-# Fixed Docker argv without shell execution; see docs/security/validation-script-review.md.
+# Only fixed docker commands run here, as argument lists without a shell.
 import subprocess  # nosec B404
 import sys
 

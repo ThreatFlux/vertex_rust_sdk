@@ -107,7 +107,7 @@ pub enum Commands {
         #[arg(long)]
         thinking_budget: Option<i32>,
 
-        /// Thinking level for Gemini 3 models (low or high)
+        /// Thinking level for Gemini 3 and later (each model accepts some of the levels)
         #[arg(long, value_enum)]
         thinking_level: Option<ThinkingLevelArg>,
 
@@ -145,7 +145,7 @@ pub enum Commands {
         #[arg(long)]
         thinking_budget: Option<i32>,
 
-        /// Thinking level for Gemini 3 models (low or high)
+        /// Thinking level for Gemini 3 and later (each model accepts some of the levels)
         #[arg(long, value_enum)]
         thinking_level: Option<ThinkingLevelArg>,
 
@@ -282,7 +282,7 @@ pub enum Commands {
         #[arg(long)]
         thinking_budget: Option<i32>,
 
-        /// Thinking level for Gemini 3 models (low or high)
+        /// Thinking level for Gemini 3 and later (each model accepts some of the levels)
         #[arg(long, value_enum)]
         thinking_level: Option<ThinkingLevelArg>,
     },

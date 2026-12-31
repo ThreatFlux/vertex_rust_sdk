@@ -2,10 +2,9 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.6.x   | :white_check_mark: |
-| < 0.6   | :x:                |
+Security fixes go into the latest release on
+[crates.io](https://crates.io/crates/threatflux-vertex-rust-sdk). Older releases do
+not get them.
 
 ## Reporting a Vulnerability
 
@@ -39,3 +38,25 @@ We consider security research conducted in good faith to be authorized. We will 
 - Avoid data destruction or service disruption
 - Report vulnerabilities promptly
 - Allow reasonable time for remediation before disclosure
+
+## Container Images
+
+Current images hold two static executables (the `vertex` CLI and tini), CA
+certificates, an SBOM and account data for a nonroot user. They have no glibc,
+zlib, GCC runtime, shell or package manager, so vulnerabilities in those packages
+do not apply to them.
+
+Static linking does not remove vulnerabilities from the code that is linked in.
+These controls cover it:
+
+- The build links the musl from the Alpine package, not the older copy that comes
+  with Rust, and records its version and hash in
+  `/usr/share/doc/app/native-build.txt`.
+- `cargo audit` and `cargo deny` check the Rust dependencies, and every published
+  image is scanned.
+- The CA certificates come from a Debian package of at least version
+  `20250419+deb13u1`, which removed two distrusted root certificates
+  (Debian advisory DSA-6572).
+- `make docker-check` rejects an image with a shared library, an unexpected
+  executable or one of those two certificates. It also tests sign-in and TLS
+  against a local server.

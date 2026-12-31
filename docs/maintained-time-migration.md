@@ -1,38 +1,28 @@
-# Maintained Vertex timestamps
+# Migrating timestamps to Jiff (1.0)
 
-The next breaking SDK release replaces chrono with Jiff 1.0.1. Cache creation,
-update and expiry fields and Claude `MessageResponse::created_at` use
-`threatflux_vertex_rust_sdk::Timestamp`. Construct values with `Timestamp::now()`,
-parse RFC3339 strings, or use fallible `Timestamp::from_second`.
+Version 1.0.0 replaced chrono with [Jiff](https://docs.rs/jiff). This guide is for
+code that upgrades from 0.x.
 
-JSON stays RFC3339. Offset instants and nanoseconds are preserved; formatting
-uses canonical UTC and fractional precision. Optional fields retain their
-existing omission behavior. Jiff accepts a lexical leap second 60 and normalizes
-it to 59, preserving fractional digits. Invalid dates and missing offsets fail.
-JWT claims remain numeric Unix seconds, and the CLI keeps its UTC display format.
-Jiff's `as_second()` truncates negative fractional instants toward zero; code
-that relied on chrono's floored `timestamp()` result before the Unix epoch must
-handle that rounding explicitly. The timestamp instant and RFC3339 JSON retain
-their original subsecond precision.
+## Public types
 
-Provider-controlled token lifetimes use checked arithmetic. An unrepresentable
-lifetime returns an error before a cached token is replaced. Refresh-margin
-comparisons use elapsed durations rather than potentially overflowing timestamp
-subtraction. Existing zero and negative lifetime behavior is retained.
+The creation, update and expiry times of context caches and Claude's
+`MessageResponse::created_at` use `threatflux_vertex_rust_sdk::Timestamp`, a
+re-export of `jiff::Timestamp`. Create a value in one of these ways:
 
-The unused `gcp_auth` manifest dependency was removed: no source, test, example
-or public re-export referenced it. The implemented environment-key,
-service-account-key, access-token, gcloud and metadata-server paths remain.
-No feature or credential mechanism is removed. The lockfile contains no chrono,
-and no advisory exception is added.
+- `Timestamp::now()`
+- Parse an RFC 3339 string.
+- `Timestamp::from_second`, which can fail.
 
-GitHub owns runtime/HTTP/serialization/MSRV/security tests and release checks.
-Fresh Countermeasure consumers must adopt the published breaking version and
-its public timestamp type after all configured publication channels qualify.
+## Differences from chrono
 
-The release preview selects 1.0.0 for this breaking change from 0.11.5. The
-automatic release controller uses the reviewed proposal mode of the SHA-pinned
-shared v0.7.13 workflow, rather than committing its version bump directly to
-main. Exact-main CI/security must pass, then the version proposal must pass its
-own checks and independent review before merge, tagging and publication. A
-read-only preview does not publish a crate, native binary or container.
+- `as_second()` truncates fractional instants before the Unix epoch toward zero.
+  chrono's `timestamp()` rounded them down.
+- A leap second of 60 is accepted and becomes 59. Its fractional digits are kept.
+- Invalid dates and times without an offset are refused.
+
+The JSON format is still RFC 3339. Offsets and nanoseconds are read, and values are
+written in UTC with their fractional precision.
+
+## Removed dependency
+
+The unused `gcp_auth` dependency was removed. No sign-in method changed.
