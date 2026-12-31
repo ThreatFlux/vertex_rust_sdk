@@ -177,6 +177,17 @@ async fn function_calls_need_a_list_of_tools_after_overrides() {
         json!(["add"]),
         json!([{}]),
         json!([{"functionDeclarations": []}]),
+        json!([{"functionDeclarations": [null]}]),
+        json!([{"function_declarations": [null]}]),
+        json!([{"functionDeclarations": ["add"]}]),
+        json!([{"functionDeclarations": [{}]}]),
+        json!([{"functionDeclarations": [{"name": " "}]}]),
+        json!([{"functionDeclarations": [{"name": "add"}, null]}]),
+        json!([{"functionDeclarations": {"name": "add"}}]),
+        json!([{"functionDeclarations": [null], "googleSearch": {}}]),
+        json!([{"googleSearch": null}]),
+        json!([{"googleSearch": true}]),
+        json!([{"newTool": [null]}]),
         json!([{"googleSearch": {}}, null]),
     ] {
         let request = GenerateContentRequest::new("Hi")
@@ -188,12 +199,18 @@ async fn function_calls_need_a_list_of_tools_after_overrides() {
     none.assert_async().await;
 
     // Tools that only have a JSON form still count.
-    let tools = json!([{"newTool": {}}]);
-    let body = json!({"contents": [{"role": "user", "parts": [{"text": "Hi"}]}], "tools": tools});
-    let mock = generate(&mut server, "gemini-3.8-flash", body, answer()).await;
-    let request = without_config(GenerateContentRequest::new("Hi")).with_extra("tools", tools);
-    client.generate_with_functions("gemini-3.8-flash", &request).await.unwrap();
-    mock.assert_async().await;
+    for tools in [
+        json!([{"newTool": {}}]),
+        json!([{"newTool": {}, "functionDeclarations": null}]),
+        json!([{"functionDeclarations": [{"name": "add", "newField": 1}]}]),
+    ] {
+        let contents = json!([{"role": "user", "parts": [{"text": "Hi"}]}]);
+        let body = json!({"contents": contents, "tools": tools});
+        let mock = generate(&mut server, "gemini-3.8-flash", body, answer()).await;
+        let request = without_config(GenerateContentRequest::new("Hi")).with_extra("tools", tools);
+        client.generate_with_functions("gemini-3.8-flash", &request).await.unwrap();
+        mock.assert_async().await;
+    }
 }
 
 #[test]
