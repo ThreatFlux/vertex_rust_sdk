@@ -355,7 +355,7 @@ pub enum CacheCommands {
         location: Option<String>,
 
         /// Number of caches to list per page
-        #[arg(short, long)]
+        #[arg(long)]
         page_size: Option<i32>,
     },
 
@@ -409,7 +409,7 @@ pub enum ModelsCommands {
         gemini: bool,
 
         /// Number of models to list per page
-        #[arg(short, long)]
+        #[arg(long)]
         page_size: Option<i32>,
     },
 
@@ -422,7 +422,7 @@ pub enum ModelsCommands {
     /// List available locations
     Locations {
         /// Number of locations to list per page
-        #[arg(short, long)]
+        #[arg(long)]
         page_size: Option<i32>,
     },
 
@@ -440,5 +440,17 @@ pub enum ModelsCommands {
 impl Cli {
     pub fn parse() -> Self {
         <Self as Parser>::parse()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    /// Clap checks this only when a command runs, and only in debug builds.
+    #[test]
+    fn no_command_has_conflicting_options() {
+        Cli::command().debug_assert();
     }
 }

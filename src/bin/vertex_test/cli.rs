@@ -118,6 +118,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_command_has_conflicting_options() {
+        use clap::CommandFactory;
+
+        Cli::command().debug_assert();
+    }
+
+    #[test]
     fn defaults_match_expectations() {
         let cli = Cli::parse_from(["vertex-test", "auth"]);
         matches!(cli.command, Commands::Auth);
