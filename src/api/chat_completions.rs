@@ -1,6 +1,6 @@
 //! OpenAI-compatible chat completions for managed Vertex models.
 
-use eventsource_stream::Eventsource;
+use eventsource_stream2::Eventsource;
 use futures_util::{future, Stream, StreamExt};
 use reqwest::Response;
 use serde_json::Value;
@@ -131,7 +131,7 @@ mod tests {
             .with_status(200)
             .with_header("content-type", "text/event-stream")
             .with_body(concat!(
-                "data: {\"choices\":[{\"delta\":{\"content\":\"Hello!\"}}]}\n\n",
+                "\u{feff}data: {\"choices\":[{\"delta\":{\"content\":\"Hello!\"}}]}\n\n",
                 "data: [DONE]\n\n"
             ))
             .create_async()
