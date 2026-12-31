@@ -133,7 +133,9 @@ impl fmt::Debug for Tool {
                 ("ParallelAiSearch", parallel_ai_search)
             }
             Self::ExaAiSearch { exa_ai_search } => ("ExaAiSearch", exa_ai_search),
-            Self::Other(tool) => return f.debug_tuple("Other").field(&FieldNames(tool)).finish(),
+            Self::Other(tool) => {
+                return f.debug_tuple("Other").field(&FieldNames(tool.as_object())).finish()
+            }
         };
         f.debug_tuple(name).field(tool).finish()
     }

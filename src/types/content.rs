@@ -159,9 +159,11 @@ impl Part {
     pub fn as_thinking(&self) -> Option<&str> {
         match self {
             Self::Thinking { thought } => Some(thought),
-            Self::Annotated(part) if part.metadata.thought == Some(json!(true)) => {
-                part.part.as_deref()?.as_text()
-            }
+            Self::Annotated(part) => match part.metadata.thought.as_ref()? {
+                Value::Bool(true) => part.part.as_deref()?.as_text(),
+                Value::String(thought) => Some(thought),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -255,16 +257,35 @@ impl Part {
 
 /// A part with its model-provided metadata retained for subsequent turns.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "AnnotatedPartWire")]
 pub struct AnnotatedPart {
     #[serde(flatten)]
     metadata: Box<PartMetadata>,
     #[serde(
         flatten,
         serialize_with = "serialize_payload",
-        deserialize_with = "deserialize_payload",
         skip_serializing_if = "Option::is_none"
     )]
     part: Option<Box<Part>>,
+}
+
+#[derive(Deserialize)]
+struct AnnotatedPartWire {
+    #[serde(flatten)]
+    metadata: Box<PartMetadata>,
+    #[serde(flatten, deserialize_with = "deserialize_payload")]
+    part: Option<Box<Part>>,
+}
+
+impl TryFrom<AnnotatedPartWire> for AnnotatedPart {
+    type Error = &'static str;
+
+    fn try_from(wire: AnnotatedPartWire) -> Result<Self, Self::Error> {
+        if wire.part.is_none() && wire.metadata.is_only_thought_text() {
+            return Err("the thought is the content of the part");
+        }
+        Ok(Self { metadata: wire.metadata, part: wire.part })
+    }
 }
 
 fn to_json(metadata: impl Serialize) -> Option<Value> {
@@ -297,7 +318,7 @@ fn deserialize_payload<'de, D: serde::Deserializer<'de>>(
 // turn a thought into answer text.
 macro_rules! part_metadata {
     ($($field:ident),+ $(,)?) => {
-        #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+        #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
         #[serde(rename_all = "camelCase", try_from = "PartMetadataWire")]
         struct PartMetadata {
             $(#[serde(skip_serializing_if = "Option::is_none")]
@@ -316,9 +337,6 @@ macro_rules! part_metadata {
             fn try_from(wire: PartMetadataWire) -> Result<Self, Self::Error> {
                 if $(wire.$field.is_none())&&+ {
                     return Err("part has no annotations");
-                }
-                if wire.thought.as_ref().is_some_and(Value::is_string) {
-                    return Err("the thought is the content of the part");
                 }
                 Ok(Self { $($field: wire.$field),+ })
             }
@@ -341,6 +359,12 @@ part_metadata! {
 }
 
 impl PartMetadata {
+    /// Whether this is the whole of a [`Part::Thinking`].
+    fn is_only_thought_text(&self) -> bool {
+        matches!(&self.thought, Some(Value::String(_)))
+            && Self { thought: None, ..self.clone() } == Self::default()
+    }
+
     /// Whether the part belongs to the answer, not to the model's thinking.
     fn is_answer(&self) -> bool {
         self.thought.as_ref().is_none_or(|thought| *thought == json!(false))

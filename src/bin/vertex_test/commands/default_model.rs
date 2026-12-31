@@ -6,7 +6,6 @@ use threatflux_vertex_rust_sdk::builders::ContentRequestBuilder;
 use threatflux_vertex_rust_sdk::client::VertexClient;
 use threatflux_vertex_rust_sdk::config::{Config, DEFAULT_MODEL};
 use threatflux_vertex_rust_sdk::models::ModelsApi;
-use threatflux_vertex_rust_sdk::types::Part;
 
 pub async fn run(prompt: String) -> Result<()> {
     println!("{}", "Testing the default model...".bold().cyan());
@@ -78,12 +77,8 @@ pub async fn run(prompt: String) -> Result<()> {
     println!("{}", format!("{model_name} response:").bold().green());
     println!("{}", "─".repeat(50));
 
-    if let Some(candidate) = response.candidates.first() {
-        for part in &candidate.content.parts {
-            if let Part::Text { text } = part {
-                println!("{text}");
-            }
-        }
+    if let Some(text) = response.text() {
+        println!("{text}");
     }
 
     if let Some(usage) = &response.usage_metadata {

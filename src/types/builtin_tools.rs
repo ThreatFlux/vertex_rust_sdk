@@ -5,11 +5,11 @@ use serde_json::{Map, Value};
 
 /// Debug output for JSON that can hold a credential: its field names, without
 /// any values.
-pub(super) struct FieldNames<'a>(pub(super) &'a Value);
+pub(super) struct FieldNames<'a>(pub(super) Option<&'a Map<String, Value>>);
 
 impl fmt::Debug for FieldNames<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let fields = self.0.as_object().into_iter().flat_map(Map::keys);
+        let fields = self.0.into_iter().flat_map(Map::keys);
         f.debug_map().entries(fields.map(|name| (name, "[REDACTED]"))).finish()
     }
 }
@@ -106,7 +106,10 @@ impl fmt::Debug for RetrievalTool {
         f.debug_struct("RetrievalTool")
             .field("vertex_ai_search", &self.vertex_ai_search)
             .field("vertex_rag_store", &self.vertex_rag_store)
-            .field("external_api", &self.external_api.as_ref().map(FieldNames))
+            .field(
+                "external_api",
+                &self.external_api.as_ref().map(|api| FieldNames(api.as_object())),
+            )
             .finish()
     }
 }
@@ -264,7 +267,7 @@ impl fmt::Debug for ParallelAiSearchTool {
         f.debug_struct("ParallelAiSearchTool")
             .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
             .field("enable_zero_data_retention", &self.enable_zero_data_retention)
-            .field("custom_configs", &self.custom_configs)
+            .field("custom_configs", &FieldNames(Some(&self.custom_configs)))
             .finish()
     }
 }
@@ -284,7 +287,7 @@ impl fmt::Debug for ExaAiSearchTool {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ExaAiSearchTool")
             .field("api_key", &"[REDACTED]")
-            .field("custom_configs", &self.custom_configs)
+            .field("custom_configs", &FieldNames(Some(&self.custom_configs)))
             .finish()
     }
 }

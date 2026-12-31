@@ -195,8 +195,11 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   Vertex ignores there, so vectors were not made for the chosen task. Add the
   `CODE_RETRIEVAL_QUERY` task. **Breaking:** `EmbeddingTaskType` is
   non-exhaustive.
-- Debug output of `Tool::Other` and `RetrievalTool::external_api` shows only
-  field names, because they can hold an API key.
+- Debug output of `Tool::Other`, `RetrievalTool::external_api` and the
+  `custom_configs` of Exa and Parallel shows only field names, because they can
+  hold a credential.
+- `vertex-test test-default-model` prints an answer that has a thought signature.
+  It printed nothing for one.
 
 ### Model discovery
 
