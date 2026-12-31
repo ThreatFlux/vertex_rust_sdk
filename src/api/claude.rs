@@ -172,6 +172,7 @@ const UNCOUNTED_FIELDS: [&str; 7] =
     ["max_tokens", "metadata", "stop_sequences", "stream", "temperature", "top_k", "top_p"];
 
 fn claude_payload(request: &MessageRequest, streaming: bool) -> Result<Value> {
+    let request = &*request.effective();
     let mut payload = serde_json::to_value(request).map_err(VertexError::Serialization)?;
     let fields = payload
         .as_object_mut()
@@ -190,7 +191,8 @@ fn claude_payload(request: &MessageRequest, streaming: bool) -> Result<Value> {
         fields.remove("stream");
     }
 
-    if let Some(choice) = &request.tool_choice {
+    let choice = request.tool_choice.as_ref();
+    if let Some(choice) = choice.filter(|_| !request.extra_params.contains_key("tool_choice")) {
         let value = match choice {
             ToolChoice::Auto => json!({"type": "auto"}),
             ToolChoice::Tool { name } => json!({"type": "tool", "name": name}),
@@ -224,7 +226,7 @@ fn claude_payload(request: &MessageRequest, streaming: bool) -> Result<Value> {
     if let Some(format) = payload
         .pointer_mut("/output_config/format")
         .and_then(Value::as_object_mut)
-        .filter(|_| request.output_config.is_some())
+        .filter(|_| !request.extra_params.contains_key("output_config"))
     {
         format.remove("name");
         format.remove("description");
@@ -273,6 +275,7 @@ fn parse_claude_response(body: &str) -> Result<MessageResponse> {
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 
 fn beta_header_value(request: &MessageRequest) -> Option<String> {
+    let request = &*request.effective();
     let mut tags: Vec<String> = Vec::new();
 
     if let Some(features) = &request.beta {

@@ -208,6 +208,8 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
   summary, not as "Other part type".
 - Requests write each field once. A value from `with_extra` or `with_param`
   replaces the typed setting of the same name, where both were written before.
+  The follow-up of a function call, cache names, rules of a model and token
+  counts go by that value too.
 
 ### Model discovery
 

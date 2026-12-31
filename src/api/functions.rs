@@ -67,7 +67,10 @@ impl VertexClient {
         request: &GenerateContentRequest,
     ) -> Result<GenerateContentResponse> {
         // Ensure we have tools defined
-        if request.tools.as_ref().is_none_or(Vec::is_empty) {
+        let effective = request.effective();
+        if effective.tools.as_ref().is_none_or(Vec::is_empty)
+            && !effective.extra.contains_key("tools")
+        {
             return Err(VertexError::configuration(
                 "No tools defined in request for function calling",
             ));
@@ -169,12 +172,10 @@ impl VertexClient {
         }
 
         // Step 2: Build conversation with function calls and responses
-        let mut conversation = request.contents.clone();
+        let mut final_request = request.effective().into_owned();
 
         // Add the model's response with function calls
-        if let Some(candidate) = initial_response.candidates.first() {
-            conversation.push(candidate.content.clone());
-        }
+        final_request.push_contents(initial_response.candidates.first().map(|c| c.content.clone()));
 
         // Step 3: Execute function calls and add responses
         let parts = function_calls
@@ -187,11 +188,9 @@ impl VertexClient {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        conversation.push(Content { role: "user".to_string(), parts });
+        final_request.push_contents([Content { role: "user".to_string(), parts }]);
 
         // Step 4: Send back with function responses to get final answer
-        let final_request = GenerateContentRequest { contents: conversation, ..request.clone() };
-
         self.generate_content(model, &final_request).await
     }
 

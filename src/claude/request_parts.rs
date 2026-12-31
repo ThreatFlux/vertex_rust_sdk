@@ -1,7 +1,11 @@
 //! Options of single content blocks and tools in Claude requests.
 
+use std::borrow::Cow;
+
 use serde::Serialize;
 use serde_json::{json, Map, Value};
+
+use crate::unique_fields::settle_fields;
 
 use super::types::{CacheControl, ContentBlock, DocumentSource, MessageRequest, RequestTool};
 
@@ -153,6 +157,22 @@ impl MessageRequest {
     #[must_use]
     pub fn fast_mode(self) -> Self {
         self.with_param("speed", json!("fast"))
+    }
+
+    /// The same request, with overrides moved to the typed fields that decide
+    /// how it is sent.
+    pub(crate) fn effective(&self) -> Cow<'_, Self> {
+        if self.extra_params.is_empty() {
+            return Cow::Borrowed(self);
+        }
+        let mut request = self.clone();
+        settle_fields!(request.extra_params, {
+            "beta" => beta,
+            "citations" => citations,
+            "output_config" => output_config,
+            "tools" => tools,
+        });
+        Cow::Owned(request)
     }
 }
 

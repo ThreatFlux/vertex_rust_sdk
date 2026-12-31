@@ -6,9 +6,10 @@ use crate::types::{
     GroundingSupport, ModalityTokenCount, Part, PromptFeedback, RequestMetadata, SafetySetting,
     Tool, ToolConfig, UsageMetadata,
 };
-use crate::unique_fields::unique_fields;
+use crate::unique_fields::{settle_fields, unique_fields};
 use crate::Timestamp;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 // Re-export models API types for convenience
@@ -69,6 +70,7 @@ pub struct GenerateContentRequest {
 }
 
 unique_fields!(GenerateContentRequest, extra);
+unique_fields!(CountTokensRequest, extra);
 
 impl GenerateContentRequest {
     /// Create a new request with a single text prompt
@@ -239,11 +241,49 @@ impl GenerateContentRequest {
         self
     }
 
-    /// Set a request field that has no field here, by its name in the API
+    /// Set a request field by its name in the API, such as one that has no field here
+    ///
+    /// When the request also has a typed field of that name, this value replaces
+    /// the typed one, whichever was set first.
     #[must_use]
     pub fn with_extra<S: Into<String>>(mut self, name: S, value: serde_json::Value) -> Self {
         self.extra.insert(name.into(), value);
         self
+    }
+
+    /// The same request, with overrides of typed fields moved to these fields.
+    pub(crate) fn effective(&self) -> Cow<'_, Self> {
+        let config_extra = self.generation_config.as_ref().is_some_and(|c| !c.extra.is_empty());
+        if self.extra.is_empty() && !config_extra {
+            return Cow::Borrowed(self);
+        }
+        let mut request = self.clone();
+        settle_fields!(request.extra, {
+            "contents" => contents,
+            "generationConfig" => generation_config,
+            "tools" => tools,
+            "safetySettings" => safety_settings,
+            "systemInstruction" => system_instruction,
+            "cachedContent" => cached_content,
+            "toolConfig" => tool_config,
+            "labels" => labels,
+            "modelArmorConfig" => model_armor_config,
+            "outputConfig" => output_config,
+        });
+        if let Some(config) = &mut request.generation_config {
+            config.settle();
+        }
+        Cow::Owned(request)
+    }
+
+    /// Continue the conversation of a request that is [`Self::effective`].
+    pub(crate) fn push_contents(&mut self, contents: impl IntoIterator<Item = Content>) {
+        match self.extra.get_mut("contents") {
+            Some(serde_json::Value::Array(conversation)) => {
+                conversation.extend(contents.into_iter().map(|content| serde_json::json!(content)));
+            }
+            _ => self.contents.extend(contents),
+        }
     }
 
     /// Attach request metadata.
@@ -603,7 +643,7 @@ impl GenerateContentResponse {
 /// [`VertexClient::count_request_tokens`](crate::VertexClient::count_request_tokens)
 /// to count a [`GenerateContentRequest`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct CountTokensRequest {
     /// Input content
     #[serde(default)]
@@ -617,6 +657,10 @@ pub struct CountTokensRequest {
     /// Generation configuration, whose response schema counts
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generation_config: Option<GenerationConfig>,
+    /// Any other request fields, by their names in the API. One that also has a
+    /// field here replaces the value of that field.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl CountTokensRequest {
@@ -629,17 +673,27 @@ impl CountTokensRequest {
     /// Create a new request with multiple contents
     #[must_use]
     pub const fn with_contents(contents: Vec<Content>) -> Self {
-        Self { contents, system_instruction: None, tools: None, generation_config: None }
+        Self {
+            contents,
+            system_instruction: None,
+            tools: None,
+            generation_config: None,
+            extra: BTreeMap::new(),
+        }
     }
 }
 
 impl From<&GenerateContentRequest> for CountTokensRequest {
     fn from(request: &GenerateContentRequest) -> Self {
+        let mut request = request.effective().into_owned();
+        let counted = ["contents", "systemInstruction", "tools", "generationConfig"];
+        request.extra.retain(|name, _| counted.contains(&name.as_str()));
         Self {
-            contents: request.contents.clone(),
-            system_instruction: request.system_instruction.clone(),
-            tools: request.tools.clone(),
-            generation_config: request.generation_config.clone(),
+            contents: request.contents,
+            system_instruction: request.system_instruction,
+            tools: request.tools,
+            generation_config: request.generation_config,
+            extra: request.extra,
         }
     }
 }

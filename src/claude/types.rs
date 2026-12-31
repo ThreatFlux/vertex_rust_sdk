@@ -580,7 +580,10 @@ impl MessageRequest {
         self
     }
 
-    /// Inject provider-specific parameters (e.g., memory tool configuration).
+    /// Set a parameter by its name in the API (e.g., memory tool configuration).
+    ///
+    /// When there also is a typed field of that name, this value replaces the
+    /// typed one, whichever was set first.
     #[must_use]
     pub fn with_param(mut self, key: impl Into<String>, value: serde_json::Value) -> Self {
         self.extra_params.insert(key.into(), value);

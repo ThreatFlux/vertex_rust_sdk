@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::unique_fields::unique_fields;
+use crate::unique_fields::{settle_fields, unique_fields};
 
 /// Thinking levels supported by Gemini models with thinking mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -473,11 +473,25 @@ impl GenerationConfig {
         self
     }
 
-    /// Set a generation option that has no field here, by its name in the API.
+    /// Set a generation option by its name in the API, such as one that has no
+    /// field here.
+    ///
+    /// When there also is a typed field of that name, this value replaces the
+    /// typed one, whichever was set first.
     #[must_use]
     pub fn with_extra(mut self, name: impl Into<String>, value: Value) -> Self {
         self.extra.insert(name.into(), value);
         self
+    }
+
+    /// Move overrides of the options that depend on the model to their fields.
+    pub(crate) fn settle(&mut self) {
+        settle_fields!(self.extra, {
+            "temperature" => temperature,
+            "topP" => top_p,
+            "topK" => top_k,
+            "candidateCount" => candidate_count,
+        });
     }
 
     /// Enable JSON structured output.

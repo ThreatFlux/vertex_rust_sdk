@@ -123,7 +123,13 @@ impl VertexClient {
         descriptor: &ModelDescriptor,
         request: &'a GenerateContentRequest,
     ) -> Result<Cow<'a, GenerateContentRequest>> {
-        let mut request = prepare_generation_request(descriptor, request)?;
+        let effective = request.effective();
+        let mut request = match effective {
+            Cow::Borrowed(request) => prepare_generation_request(descriptor, request)?,
+            Cow::Owned(request) => {
+                Cow::Owned(prepare_generation_request(descriptor, &request)?.into_owned())
+            }
+        };
         // The API only accepts full cache names. Caches live in the location
         // that serves their model, as `CacheApi::create_cache` puts them there.
         if let Some(id) = request.cached_content.as_deref().filter(|name| !name.contains('/')) {
