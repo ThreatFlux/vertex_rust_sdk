@@ -19,7 +19,7 @@ mod credential_file;
 
 pub use credential_file::CredentialFileAuth;
 
-use credential_file::{check_universe, read_reply, require_https, send};
+use credential_file::{check_universe, parse_error, read_reply, require_https, send};
 
 const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
@@ -348,8 +348,8 @@ impl ServiceAccountAuth {
     // Preserve the established async API even when the implementation is synchronous.
     #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn from_json(json: &str) -> Result<Self> {
-        let key: ServiceAccountKey =
-            serde_json::from_str(json).context("Failed to parse service account key")?;
+        let key: ServiceAccountKey = serde_json::from_str(json)
+            .map_err(|error| parse_error("service account key", &error))?;
         require_https(&key.token_uri)?;
         check_universe(key.universe_domain.as_deref())?;
 
@@ -527,11 +527,15 @@ async fn gcloud_token() -> Result<Option<String>> {
         ensure!(!token.is_empty(), "gcloud auth print-access-token returned no token");
         return Ok(Some(token));
     }
-    let error = String::from_utf8_lossy(&output.stderr);
-    if error.contains("do not currently have an active account") {
+    // Errors end up in logs, and what the CLI prints can name accounts or paths.
+    let message = String::from_utf8_lossy(&output.stderr);
+    if message.contains("do not currently have an active account") {
         return Ok(None);
     }
-    bail!("gcloud auth print-access-token failed: {}", error.trim())
+    bail!(
+        "gcloud auth print-access-token failed ({}). Run it in a terminal to see why",
+        output.status
+    )
 }
 
 /// Whether a gcloud CLI is there that did not start, such as a broken link or a
@@ -824,7 +828,7 @@ mod tests {
         env::set_var("PATH", directory.path());
         let mut results = Vec::new();
         for script in [
-            "echo 'Reauthentication failed' >&2; exit 1",
+            "echo private-marker; echo private-marker >&2; exit 3",
             "exit 0",
             "echo 'ERROR: You do not currently have an active account selected.' >&2; exit 1",
             "echo cli-token",
@@ -842,11 +846,76 @@ mod tests {
         results.push(gcloud_token().await.map_err(|error| error.to_string()));
         env::set_var("PATH", path);
 
-        assert!(results[0].as_ref().unwrap_err().contains("Reauthentication failed"));
+        let failed = results[0].as_ref().unwrap_err();
+        assert!(failed.contains("print-access-token failed (exit status: 3)"), "{failed}");
+        assert!(!failed.contains("private-marker"), "{failed}");
         assert!(results[1].is_err());
         assert!(not_executable.unwrap_err().contains("Failed to run gcloud"));
         assert!(broken_link.unwrap_err().contains("Failed to run gcloud"));
         assert_eq!(results[2..], [Ok(None), Ok(Some("cli-token".to_string())), Ok(None)]);
+    }
+
+    /// Keeps the text of all warnings.
+    #[cfg(unix)]
+    #[derive(Clone, Default)]
+    struct Warnings(std::sync::Arc<std::sync::Mutex<String>>);
+
+    #[cfg(unix)]
+    impl tracing::field::Visit for Warnings {
+        fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            use std::fmt::Write;
+            writeln!(self.0.lock().unwrap(), "{value:?}").unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    impl tracing::Subscriber for Warnings {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() == tracing::Level::WARN
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            event.record(&mut self.clone());
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_renewal_does_not_repeat_what_gcloud_said() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _guard = ENV_LOCK.lock().await;
+        reset_env();
+        let directory = tempfile::tempdir().unwrap();
+        let gcloud = directory.path().join("gcloud");
+        std::fs::write(&gcloud, "#!/bin/sh\necho private-marker >&2; exit 3\n").unwrap();
+        std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let adc = ApplicationDefaultCredentials::new().await.unwrap();
+        let expires_at = token_expiration(Timestamp::now(), 60).unwrap();
+        let token = CachedToken::new("old".to_string(), expires_at).unwrap();
+        *adc.token.token.write().await = Some(token);
+
+        let path = env::var_os("PATH").unwrap_or_default();
+        env::set_var("PATH", directory.path());
+        // Tracing must know the warning before somebody listens. Otherwise a test
+        // on another thread, where nobody does, can switch it off.
+        let unheard = adc.get_token().await;
+        let warnings = Warnings::default();
+        let listening = tracing::subscriber::set_default(warnings.clone());
+        let heard = adc.get_token().await;
+        drop(listening);
+        env::set_var("PATH", path);
+
+        assert_eq!((unheard.unwrap().as_str(), heard.unwrap().as_str()), ("old", "old"));
+        let warnings = warnings.0.lock().unwrap().clone();
+        assert!(warnings.contains("print-access-token failed (exit status: 3)"), "{warnings}");
+        assert!(!warnings.contains("private-marker"), "{warnings}");
     }
 
     /// Put a gcloud CLI into the directory that is signed in, and leaves a file

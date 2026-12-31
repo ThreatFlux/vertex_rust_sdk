@@ -42,9 +42,10 @@ implemented.
       account.
 
    The gcloud CLI is skipped only when it is missing or nobody is signed in to it.
-   When it cannot be run or fails for another reason, the call fails with that
-   reason, because the metadata service may stand for another account. An empty `GOOGLE_ACCESS_TOKEN`
-   counts as unset.
+   When it cannot be run or fails for another reason, the call fails, because the
+   metadata service may stand for another account. The error gives the exit status
+   but not what gcloud printed, since errors can end up in logs. An empty
+   `GOOGLE_ACCESS_TOKEN` counts as unset.
 
 Partial inline service-account variables do not select `EnvAuth`; resolution
 continues to the next source.
@@ -72,6 +73,7 @@ These sources are not supported, and loading such a file returns an error:
 - Federation from AWS (`environment_id`), from an executable or with a
   certificate.
 - Impersonation whose source credentials impersonate another account.
+- Federation with both a file and a URL as the source of the subject token.
 - Credentials for a cloud other than Google Cloud, whose `universe_domain` is not
   `googleapis.com`.
 

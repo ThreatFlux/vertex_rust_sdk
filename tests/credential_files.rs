@@ -314,6 +314,47 @@ async fn a_token_field_without_the_json_format_is_refused() {
     exchange.assert_async().await;
 }
 
+/// The file could be left over from an earlier setup, with another identity.
+#[tokio::test]
+async fn a_source_with_a_file_and_a_url_is_refused() {
+    let mut server = Server::new_async().await;
+    let source = server.mock("GET", "/subject").expect(0).create_async().await;
+    let exchange = server.mock("POST", "/token").expect(0).create_async().await;
+    let url = format!("{}/subject", server.url());
+    let old = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(old.path(), "old-identity").unwrap();
+    // Reading the second file would give another error.
+    for path in [old.path(), std::path::Path::new("/nonexistent/token")] {
+        let place = json!({"file": path, "url": url, "headers": {"Authorization": "x"}});
+        let file = external(&format!("{}/token", server.url()), &place);
+        let error = load(&file).await.err().expect("the file is not usable");
+        assert!(format!("{error:#}").contains("both a file and a URL"), "{error:#}");
+    }
+    source.assert_async().await;
+    exchange.assert_async().await;
+}
+
+#[tokio::test]
+async fn a_field_of_the_wrong_type_is_not_repeated() {
+    let sts = "https://sts.googleapis.com/v1/token";
+    for (file, reason) in [
+        (external(sts, &json!("private-marker")), "a field has the wrong type"),
+        (
+            json!({"type": "service_account", "private_key": "private-marker", "project_id": 1}),
+            "a field has the wrong type",
+        ),
+        (
+            json!({"type": "authorized_user", "client_id": "private-marker"}),
+            "missing field `client_secret`",
+        ),
+    ] {
+        let error = load(&file).await.err().expect("the file is not usable");
+        let error = format!("{error:#}\n{error:?}");
+        assert!(error.contains(reason), "{error}");
+        assert!(!error.contains("private-marker"), "{error}");
+    }
+}
+
 #[tokio::test]
 async fn unsupported_files_say_why() {
     let sts = "https://sts.googleapis.com/v1/token";

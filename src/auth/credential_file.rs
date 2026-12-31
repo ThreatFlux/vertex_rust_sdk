@@ -368,15 +368,29 @@ fn read_federation(file: &Value) -> Result<Source> {
         }
         (Some(kind), _) => bail!("Credential source format {kind} is not supported"),
     }
-    match &source.url {
-        Some(url) => require_private_source(url)?,
-        None => ensure!(source.file.is_some(), "Credential source has no file or URL"),
+    match (&source.file, &source.url) {
+        (Some(_), None) => {}
+        (None, Some(url)) => require_private_source(url)?,
+        (None, None) => bail!("Credential source has no file or URL"),
+        // One of them may be left over and stand for another identity.
+        (Some(_), Some(_)) => bail!("Credential source has both a file and a URL"),
     }
     Ok(Source::External(Box::new(federation)))
 }
 
 fn parse<T: DeserializeOwned>(file: &Value) -> Result<T> {
-    T::deserialize(file).context("Failed to parse credential file")
+    T::deserialize(file).map_err(|error| parse_error("credential file", &error))
+}
+
+/// Why a file cannot be parsed. The parser quotes a value of the wrong type,
+/// which can be a secret in the wrong place.
+pub(super) fn parse_error(file: &str, error: &serde_json::Error) -> anyhow::Error {
+    let reason = error.to_string();
+    if error.is_data() && !reason.starts_with("missing field") {
+        anyhow!("Failed to parse {file}: a field has the wrong type")
+    } else {
+        anyhow!("Failed to parse {file}: {reason}")
+    }
 }
 
 /// Credentials of another cloud must not go to Google's addresses.
