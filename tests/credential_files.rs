@@ -291,6 +291,29 @@ async fn files_that_would_send_credentials_astray_are_refused() {
     }
 }
 
+/// Without the JSON format, the whole reply of the source would be the token.
+#[tokio::test]
+async fn a_token_field_without_the_json_format_is_refused() {
+    let mut server = Server::new_async().await;
+    let source = server.mock("GET", "/subject").expect(0).create_async().await;
+    let exchange = server.mock("POST", "/token").expect(0).create_async().await;
+    for format in [
+        json!({"subject_token_field_name": "value"}),
+        json!({"type": "text", "subject_token_field_name": "value"}),
+    ] {
+        for place in [
+            json!({"url": format!("{}/subject", server.url()), "format": format}),
+            json!({"file": "/token", "format": format}),
+        ] {
+            let file = external(&format!("{}/token", server.url()), &place);
+            let error = load(&file).await.err().expect("the file is not usable");
+            assert!(format!("{error:#}").contains("of the format json"), "{error:#}");
+        }
+    }
+    source.assert_async().await;
+    exchange.assert_async().await;
+}
+
 #[tokio::test]
 async fn unsupported_files_say_why() {
     let sts = "https://sts.googleapis.com/v1/token";

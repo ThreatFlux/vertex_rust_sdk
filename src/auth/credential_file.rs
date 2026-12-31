@@ -259,10 +259,18 @@ impl CredentialFileAuth {
             for (name, value) in &source.headers {
                 request = request.header(name, value);
             }
-            let response = request.send().await.context("Subject token request failed")?;
+            let response = request
+                .send()
+                .await
+                .map_err(reqwest::Error::without_url)
+                .context("Subject token request failed")?;
             let status = response.status();
             ensure!(status.is_success(), "Subject token request failed with HTTP {status}");
-            response.text().await?
+            response
+                .text()
+                .await
+                .map_err(reqwest::Error::without_url)
+                .context("Subject token request did not finish its reply")?
         } else {
             bail!("Credential source has no file or URL");
         };
@@ -353,8 +361,11 @@ fn read_federation(file: &Value) -> Result<Source> {
     }
     // With a wrong format, the whole file would go out as the token.
     match (source.format.kind.as_deref(), &source.format.subject_token_field_name) {
-        (None | Some("text"), _) | (Some("json"), Some(_)) => {}
+        (None | Some("text"), None) | (Some("json"), Some(_)) => {}
         (Some("json"), None) => bail!("A JSON credential source needs subject_token_field_name"),
+        (None | Some("text"), Some(_)) => {
+            bail!("subject_token_field_name needs a credential source of the format json")
+        }
         (Some(kind), _) => bail!("Credential source format {kind} is not supported"),
     }
     match &source.url {
@@ -411,9 +422,14 @@ fn is_loopback(url: &Url) -> bool {
 
 /// Send a sign-in request.
 ///
-/// Errors end up in logs, so they never repeat the body of a reply.
+/// Errors end up in logs, so they never repeat the body of a reply or the
+/// address, whose query can hold a signature.
 pub(super) async fn send<T: DeserializeOwned>(request: RequestBuilder, action: &str) -> Result<T> {
-    let response = request.send().await.with_context(|| format!("{action} failed"))?;
+    let response = request
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("{action} failed"))?;
     let status = response.status();
     if status.is_success() {
         return read_reply(response, action).await;
@@ -426,8 +442,11 @@ pub(super) async fn send<T: DeserializeOwned>(request: RequestBuilder, action: &
 }
 
 pub(super) async fn read_reply<T: DeserializeOwned>(response: Response, action: &str) -> Result<T> {
-    let body =
-        response.bytes().await.with_context(|| format!("{action} did not finish its reply"))?;
+    let body = response
+        .bytes()
+        .await
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("{action} did not finish its reply"))?;
     // The parser's own message can quote the body.
     serde_json::from_slice(&body).map_err(|_| anyhow!("{action} returned an unexpected reply"))
 }
