@@ -101,8 +101,8 @@ annotated parts are handled alongside plain parts.
   request. `FunctionDeclaration` has no field for a JSON Schema besides
   `parameters`, and partial arguments and multimodal function results have no
   typed fields.
-- **Model listing:** There are no list filters or views, and you follow page tokens
-  yourself.
+- **Model listing:** There are no list filters or views. Only
+  `get_models_with_features` follows page tokens for you.
 - **Claude output:** `claude::OutputConfig` cannot hold an effort without a format.
   Set the effort with `claude::ThinkingConfig::adaptive`.
 - **Claude token counting:** `claude_count_tokens` does not check for tools and

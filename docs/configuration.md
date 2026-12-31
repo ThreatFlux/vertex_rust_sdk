@@ -310,8 +310,9 @@ request details or sensitive model output, so redact them before logging or
 returning them to end users.
 
 The library emits a few `log` and `tracing` events, for Claude requests, stream
-data that cannot be parsed and failed token renewals. `Config::debug` does not install a logger or subscriber; applications
-remain responsible for observability configuration and secret redaction.
+data that cannot be parsed and failed token renewals. `Config::debug` does not
+install a logger or subscriber; applications remain responsible for observability
+configuration and secret redaction.
 
 ## Base URL and network controls
 
