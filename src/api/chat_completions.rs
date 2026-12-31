@@ -1,6 +1,6 @@
 //! OpenAI-compatible chat completions for managed Vertex models.
 
-use eventsource_stream2::Eventsource;
+use super::sse::sse_events;
 use futures_util::{future, Stream, StreamExt};
 use reqwest::Response;
 use serde_json::Value;
@@ -43,17 +43,7 @@ impl VertexClient {
             .ok_or_else(|| VertexError::configuration("Expected a Chat Completions JSON object"))?
             .insert("stream".to_string(), Value::Bool(true));
         let response = self.post_chat_completions(&request).await?;
-        let stream = response
-            .bytes_stream()
-            .eventsource()
-            .take_while(|event| {
-                future::ready(!matches!(event, Ok(event) if event.data.trim() == "[DONE]"))
-            })
-            .map(|event| {
-                let event = event.map_err(|err| VertexError::streaming(err.to_string()))?;
-                Ok(serde_json::from_str(&event.data)?)
-            });
-        Ok(Box::pin(stream))
+        Ok(Box::pin(chat_events(response.bytes_stream())))
     }
 
     async fn post_chat_completions(&self, request: &Value) -> Result<Response> {
@@ -72,6 +62,19 @@ impl VertexClient {
     }
 }
 
+fn chat_events(
+    chunks: impl Stream<Item = reqwest::Result<bytes::Bytes>>,
+) -> impl Stream<Item = Result<Value>> {
+    sse_events(chunks)
+        .take_while(|event| {
+            future::ready(!matches!(event, Ok(event) if event.data.trim() == "[DONE]"))
+        })
+        .map(|event| {
+            let event = event.map_err(|err| VertexError::streaming(err.to_string()))?;
+            Ok(serde_json::from_str(&event.data)?)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
@@ -81,6 +84,27 @@ mod tests {
 
     use super::*;
     use crate::{auth::AuthProvider, config::Config};
+
+    #[tokio::test]
+    async fn split_bom_preserves_first_chat_delta() {
+        let raw = bytes::Bytes::from_static(
+            b"\xef\xbb\xbfdata: {\"delta\":\"first\"}\n\ndata: [DONE]\n\n",
+        );
+        for split in [1, 2] {
+            let chunks = [Ok(raw.slice(..split)), Ok(bytes::Bytes::new()), Ok(raw.slice(split..))];
+            let mut events = chat_events(futures_util::stream::iter(chunks));
+            assert_eq!(events.next().await.unwrap().unwrap(), json!({"delta":"first"}));
+            assert!(events.next().await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_utf8_ends_chat_after_one_error() {
+        let chunks = [Ok(bytes::Bytes::from_static(b"data: \xff\n\n"))];
+        let mut events = chat_events(futures_util::stream::iter(chunks));
+        assert!(events.next().await.unwrap().is_err());
+        assert!(events.next().await.is_none());
+    }
 
     struct TestAuthProvider;
 

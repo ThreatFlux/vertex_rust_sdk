@@ -10,6 +10,7 @@ pub mod interactions;
 pub mod live;
 pub mod models;
 pub mod prediction;
+mod sse;
 pub mod stream;
 pub mod tokens;
 
