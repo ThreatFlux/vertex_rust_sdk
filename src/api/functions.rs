@@ -12,8 +12,16 @@ fn names_a_tool(tool: &Tool) -> bool {
     let tool = serde_json::to_value(tool).unwrap_or_default();
     tool.as_object().is_some_and(|fields| {
         let mut tools = fields.iter().filter(|(_, tool)| !tool.is_null());
-        tools.all(|(name, tool)| is_well_formed(name, tool)) && fields.values().any(is_filled)
+        fields.keys().all(|name| is_field_name(name))
+            && tools.all(|(name, tool)| is_well_formed(name, tool))
+            && fields.values().any(is_filled)
     })
+}
+
+/// Whether this can be the name of a field in the API.
+fn is_field_name(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_alphabetic())
+        && name.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '_')
 }
 
 /// Whether a tool has the right shape. Its options are left to the API, which can
