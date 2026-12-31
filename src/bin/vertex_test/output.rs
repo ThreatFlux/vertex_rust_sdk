@@ -145,10 +145,7 @@ pub fn display_citations(citations: &[Citation]) {
 
     println!("\n{}", "Citations:".bold().yellow());
     for (index, citation) in unique.iter().enumerate() {
-        let url = citation_source(citation);
-        let title = if citation.title.trim().is_empty() { url } else { citation.title.trim() };
-
-        println!("  {}. {} {}", index + 1, title.bold(), url.blue().underline());
+        println!("  {}. {}", index + 1, citation_heading(citation));
 
         if let Some(excerpt) = &citation.cited_text {
             let trimmed = excerpt.trim();
@@ -167,6 +164,19 @@ fn citation_source(citation: &Citation) -> &str {
         .map(str::trim)
         .find(|source| !source.is_empty())
         .unwrap_or_default()
+}
+
+/// The title and the source of a citation, or the one of them that it has.
+fn citation_heading(citation: &Citation) -> String {
+    let title = citation.title.trim();
+    let source = citation_source(citation);
+    if !title.is_empty() && title != source {
+        format!("{} {}", title.bold(), source.blue().underline())
+    } else if citation.url.trim().is_empty() {
+        source.bold().to_string()
+    } else {
+        source.blue().underline().to_string()
+    }
 }
 
 pub fn is_query_only(value: &Value) -> bool {
@@ -219,6 +229,23 @@ mod tests {
         assert!(!is_query_only(&json!({"query": ""})));
         assert!(!is_query_only(&json!({"query": "hi", "other": 1})));
         assert!(!is_query_only(&json!(["query"])));
+    }
+
+    #[test]
+    fn a_citation_without_an_address_names_its_document_once() {
+        let document =
+            Citation { document_title: Some("Handbook".to_string()), ..Default::default() };
+        assert_eq!(citation_heading(&document).matches("Handbook").count(), 1);
+
+        let page = Citation {
+            url: "https://example.com".to_string(),
+            title: "Example".to_string(),
+            ..Default::default()
+        };
+        let heading = citation_heading(&page);
+        assert!(heading.contains("Example") && heading.contains("https://example.com"));
+        let untitled = Citation { title: String::new(), ..page };
+        assert_eq!(citation_heading(&untitled).matches("https://example.com").count(), 1);
     }
 
     #[test]
