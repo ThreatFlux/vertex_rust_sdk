@@ -111,32 +111,34 @@ where
             output.println(&style_text("Goodbye!", Style::Success))?;
             Ok(true)
         }
-        Command::Temp(value) => {
-            handle_temperature_command(value, session, input, output)?;
-            Ok(false)
-        }
+        Command::Temp(value) => handle_temperature_command(value, session, input, output),
     }
 }
 
+/// Returns whether the input ended at the prompt.
 fn handle_temperature_command<I: Input, O: Output>(
     value: Option<f32>,
     session: &mut ChatSession,
     input: &mut I,
     output: &mut O,
-) -> Result<()> {
+) -> Result<bool> {
     let target = if let Some(val) = value {
         val
     } else {
         output.print("New temperature (0.0-2.0): ")?;
         output.flush()?;
         let line = input.read_line()?;
+        if line.is_empty() {
+            output.println("")?;
+            return Ok(true);
+        }
         line.trim().parse::<f32>().map_err(|_| anyhow!("Invalid temperature (must be 0.0-2.0)"))?
     };
 
     validate_temperature(target)?;
     session.set_temperature(target);
     output.println(&style_text(&format!("Temperature set to {target:.1}"), Style::Success))?;
-    Ok(())
+    Ok(false)
 }
 
 fn render_help<O: Output>(output: &mut O) -> Result<()> {
@@ -303,14 +305,24 @@ mod tests {
 
     #[tokio::test]
     async fn stops_at_the_end_of_the_input() {
-        for lines in [vec!["stats", ""], vec!["", ""], vec!["temp", "", ""]] {
+        // A blank line is not the end
+        for (lines, prompts, errors) in [
+            (vec![""], 1, 0),
+            (vec!["stats", ""], 2, 0),
+            (vec!["\n", ""], 2, 0),
+            (vec!["temp", ""], 1, 0),
+            (vec!["temp", "\n", ""], 2, 1),
+        ] {
             let service = MockChatService::new(vec![]);
             let mut input = QueueInput::new(lines.iter().map(ToString::to_string).collect());
             let mut output = BufferOutput::default();
 
             let result = run_chat(test_config(), &service, &mut input, &mut output).await;
             assert!(result.is_ok(), "{lines:?}: {result:?}");
-            assert!(output.into_string().ends_with('\n'), "{lines:?}");
+            let printed = output.into_string();
+            assert!(printed.ends_with('\n'), "{lines:?}: {printed}");
+            assert_eq!(printed.matches("You:").count(), prompts, "{lines:?}: {printed}");
+            assert_eq!(printed.matches("Error").count(), errors, "{lines:?}: {printed}");
         }
     }
 
