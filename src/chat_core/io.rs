@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::collections::VecDeque;
 
 pub trait Input {
+    /// The next line with its line break, or an empty text at the end of the input.
     fn read_line(&mut self) -> io::Result<String>;
 }
 
@@ -67,7 +68,8 @@ impl Input for QueueInput {
         self.queue
             .pop_front()
             .map(|mut s| {
-                if !s.ends_with('\n') {
+                // An empty text is the end of the input
+                if !s.is_empty() && !s.ends_with('\n') {
                     s.push('\n');
                 }
                 s

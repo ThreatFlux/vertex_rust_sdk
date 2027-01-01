@@ -13,25 +13,25 @@ pub fn parse_command(input: &str) -> Option<Command> {
         return None;
     }
 
-    let lower = trimmed.to_lowercase();
-    match lower.as_str() {
+    // Only the whole message is a command. Anything else goes to the model, such
+    // as "Temperature in Paris?".
+    match trimmed.to_lowercase().as_str() {
         "help" => Some(Command::Help),
         "clear" => Some(Command::Clear),
         "stats" => Some(Command::Stats),
         "quit" | "exit" | "bye" => Some(Command::Quit),
-        _ if lower.starts_with("temp") => Some(parse_temp_command(trimmed)),
-        _ => None,
+        "temp" => Some(Command::Temp(None)),
+        other => parse_temp_value(other).map(|value| Command::Temp(Some(value))),
     }
 }
 
-fn parse_temp_command(input: &str) -> Command {
-    let parts: Vec<&str> = input.split_whitespace().collect();
-    if parts.len() > 1 {
-        if let Ok(value) = parts[1].parse::<f32>() {
-            return Command::Temp(Some(value));
-        }
+/// The number in `temp <number>`.
+fn parse_temp_value(input: &str) -> Option<f32> {
+    let mut words = input.split_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (Some("temp"), Some(value), None) => value.parse().ok(),
+        _ => None,
     }
-    Command::Temp(None)
 }
 
 #[cfg(test)]
@@ -57,6 +57,32 @@ mod tests {
     #[test]
     fn parses_temp_with_value() {
         assert_eq!(parse_command("temp 1.2"), Some(Command::Temp(Some(1.2))));
+    }
+
+    #[test]
+    fn parses_commands_in_any_case() {
+        assert_eq!(parse_command(" HELP "), Some(Command::Help));
+        assert_eq!(parse_command("Temp"), Some(Command::Temp(None)));
+        assert_eq!(parse_command("TEMP 0.5"), Some(Command::Temp(Some(0.5))));
+    }
+
+    #[test]
+    fn sentences_that_start_with_a_command_are_messages() {
+        for message in [
+            "Temperature in Paris?",
+            "temp in Paris?",
+            "Temp 20 or 30 today?",
+            "Template literals in JavaScript",
+            "temporary files",
+            "help me with Rust",
+            "clear skies tomorrow?",
+            "stats for the Lions",
+            "exit codes in bash",
+            "quit smoking tips",
+            "bye bye in French",
+        ] {
+            assert_eq!(parse_command(message), None, "{message}");
+        }
     }
 
     #[test]
