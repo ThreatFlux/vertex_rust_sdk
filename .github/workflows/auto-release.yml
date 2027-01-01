@@ -40,11 +40,15 @@ jobs:
       actions: write
       contents: write
       pull-requests: write
-    uses: ThreatFlux/github_actions/.github/workflows/reusable-auto-release.yml@d4d335dabff8c5ca0462792affc779eae4650f36 # v0.9.0
+    uses: ThreatFlux/github_actions/.github/workflows/reusable-auto-release.yml@68e807e963b9ad8d5b026173f4960621b01c15d2 # v0.9.1
     with:
       bump: ${{ github.event.inputs.version_bump || 'auto' }}
-      # Successful main validation proposes a reviewed version change. Only the
-      # qualified merged proposal may proceed to immutable publication.
+      # Successful main validation proposes a reviewed version change. Once the
+      # proposal is merged, its version is tagged and published from the first
+      # commit whose CI and Security runs succeed: normally the merge itself,
+      # also when main has moved on. A later commit on main that still holds the
+      # untagged version can be tagged instead, for example after a failed check
+      # on the merge, unless its changes need a higher version.
       dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
       create-pr: true
       draft-release: true
