@@ -7,7 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code.
+## [2.0.0] - 2027-01-01
+
+This release brings the SDK up to the current Vertex AI API and changes its own API in
+several places. The
+[2.0 migration guide](https://github.com/ThreatFlux/vertex_rust_sdk/blob/v2.0.0/docs/2.0-migration.md)
+shows how to update your code for each entry marked **Breaking**.
 
 ### Context caching
 
@@ -276,6 +281,34 @@ See the [2.0 migration guide](docs/2.0-migration.md) for how to update your code
 - `CredentialFileAuth` and `ApplicationDefaultCredentials` name the quota project
   of the file, or `GOOGLE_CLOUD_QUOTA_PROJECT`, in `x-goog-user-project`. A
   custom provider can return one from the new `AuthProvider::quota_project`.
+
+## [1.0.3] - 2026-12-29
+
+The SDK API and behavior are unchanged from 1.0.2.
+
+### Changed
+
+- Updated the development toolchain and the Docker builder to Rust 1.101.0, and
+  the dependencies to their latest stable versions.
+
+## [1.0.2] - 2026-12-26
+
+The SDK API and behavior are unchanged from 1.0.1.
+
+### Changed
+
+- Updated the dependencies to their latest stable versions.
+
+## [1.0.1] - 2026-12-11
+
+The SDK API and behavior are unchanged from 1.0.0.
+
+### Changed
+
+- Updated the development toolchain to Rust 1.100.1, and the dependencies to their
+  latest stable versions.
+
+## [1.0.0] - 2026-11-18
 
 ### Changed
 
