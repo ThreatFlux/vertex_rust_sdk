@@ -52,11 +52,10 @@ pub fn write_grounding_metadata(
                     writeln!(writer, "     URL: {}", uri.blue().underline())?;
                 }
                 if let Some(content) = &chunk.content {
-                    let preview = if content.len() > 150 {
-                        format!("{}...", &content[..150])
-                    } else {
-                        content.clone()
-                    };
+                    let mut preview: String = content.chars().take(150).collect();
+                    if preview.len() < content.len() {
+                        preview.push_str("...");
+                    }
                     writeln!(writer, "     Preview: {}", preview.italic().dimmed())?;
                 }
                 writeln!(writer)?;
@@ -105,19 +104,19 @@ mod tests {
     fn writes_grounding_metadata_to_writer() {
         let metadata = GroundingMetadata {
             web_search_queries: Some(vec!["rust async".into()]),
-            search_entry_point: None,
             grounding_chunks: Some(vec![threatflux_vertex_rust_sdk::types::GroundingChunk {
                 content: Some("Example content from a source".into()),
                 uri: Some("https://example.com".into()),
                 title: Some("Example".into()),
+                ..Default::default()
             }]),
             grounding_supports: Some(vec![GroundingSupport {
                 grounding_chunk_indices: Some(vec![0]),
                 confidence_score: Some(0.8),
-                start_index: None,
-                end_index: None,
                 text: Some("supported text".into()),
+                ..Default::default()
             }]),
+            ..Default::default()
         };
 
         let mut buffer = Vec::new();
@@ -132,12 +131,7 @@ mod tests {
 
     #[test]
     fn no_output_when_metadata_empty() {
-        let metadata = GroundingMetadata {
-            web_search_queries: None,
-            search_entry_point: None,
-            grounding_chunks: None,
-            grounding_supports: None,
-        };
+        let metadata = GroundingMetadata::default();
 
         let mut buffer = Vec::new();
         write_grounding_metadata(&metadata, &mut buffer).unwrap();

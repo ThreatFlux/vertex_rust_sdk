@@ -76,24 +76,7 @@ pub async fn code_exec(
     if let Some(candidate) = response.candidates.first() {
         println!("\n{}", "Response Parts Breakdown:".bold().yellow());
         for (i, part) in candidate.content.parts.iter().enumerate() {
-            match part {
-                Part::Text { text } => {
-                    println!("  {}: Text - {} chars", i + 1, text.len());
-                }
-                Part::ExecutableCode { executable_code } => {
-                    println!("  {}: ExecutableCode - {:?}", i + 1, executable_code.language);
-                }
-                Part::CodeExecutionResult { code_execution_result } => {
-                    println!(
-                        "  {}: CodeExecutionResult - {:?}",
-                        i + 1,
-                        code_execution_result.outcome
-                    );
-                }
-                _ => {
-                    println!("  {}: Other part type", i + 1);
-                }
-            }
+            println!("  {}: {}", i + 1, describe_part(part));
         }
     }
 
@@ -109,6 +92,14 @@ pub async fn code_exec(
     println!("\n{} Code execution demo completed successfully!", "✅".green());
 
     Ok(())
+}
+
+fn describe_part(part: &Part) -> String {
+    let text = || part.as_text().map(|text| format!("Text - {} chars", text.len()));
+    let code = || Some(format!("ExecutableCode - {:?}", part.as_executable_code()?.language));
+    let result =
+        || Some(format!("CodeExecutionResult - {:?}", part.as_code_execution_result()?.outcome));
+    text().or_else(code).or_else(result).unwrap_or_else(|| "Other part type".to_string())
 }
 
 pub async fn code_exec_stream(

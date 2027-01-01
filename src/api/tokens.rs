@@ -1,9 +1,14 @@
 //! Token counting API
 
 use crate::client::VertexClient;
-use crate::error::{Result, VertexError};
+use crate::error::{ApiError, Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
-use crate::models::{CountTokensRequest, CountTokensResponse};
+use crate::models::{
+    ComputeTokensResponse, CountTokensRequest, CountTokensResponse, GenerateContentRequest,
+};
+use crate::types::Content;
+use serde::{de::DeserializeOwned, Serialize};
+use serde_json::json;
 
 impl VertexClient {
     /// Count tokens in content
@@ -16,7 +21,7 @@ impl VertexClient {
     ///
     /// # Arguments
     ///
-    /// * `model` - The model ID to use for tokenization (e.g., "gemini-2.0-flash-001")
+    /// * `model` - The model ID to use for tokenization (e.g., "gemini-3.8-flash")
     /// * `request` - The token counting request containing content to analyze
     ///
     /// # Example
@@ -32,7 +37,7 @@ impl VertexClient {
     /// };
     /// let client = VertexClient::new(config).await?;
     /// let request = CountTokensRequest::new("How many tokens are in this text?");
-    /// let response = client.count_tokens("gemini-2.0-flash-001", &request).await?;
+    /// let response = client.count_tokens("gemini-3.8-flash", &request).await?;
     ///
     /// println!("Token count: {}", response.total_tokens);
     /// # Ok(())
@@ -48,23 +53,61 @@ impl VertexClient {
         model: &str,
         request: &CountTokensRequest,
     ) -> Result<CountTokensResponse> {
-        let url = self.build_count_tokens_url(model)?;
-        let response = self.make_authenticated_request(&url, request).await?;
-        let response_text = response.text().await?;
+        self.post_token_request(model, "countTokens", request).await
+    }
 
-        serde_json::from_str::<CountTokensResponse>(&response_text).map_or_else(
-            |_| {
-                serde_json::from_str::<crate::error::ApiError>(&response_text).map_or_else(
-                    |_| {
-                        Err(VertexError::generic(format!(
-                            "Failed to parse response: {response_text}"
-                        )))
-                    },
-                    |api_error| Err(VertexError::from(api_error)),
-                )
-            },
-            Ok,
-        )
+    /// Count the tokens of a generation request, with its system instruction,
+    /// tools, and generation configuration
+    ///
+    /// Vertex cannot count cached content, so a cache in the request is not
+    /// part of the count.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the request does not fit the model or the token
+    /// counting call fails.
+    pub async fn count_request_tokens(
+        &self,
+        model: &str,
+        request: &GenerateContentRequest,
+    ) -> Result<CountTokensResponse> {
+        let descriptor = ModelDescriptor::parse(model)?;
+        let request = self.prepare_generation_request(&descriptor, request)?;
+        self.count_tokens_impl(model, &request.as_ref().into()).await
+    }
+
+    /// Get the tokens that a model splits content into
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the model does not support this or the request
+    /// fails.
+    pub async fn compute_tokens(
+        &self,
+        model: &str,
+        contents: &[Content],
+    ) -> Result<ComputeTokensResponse> {
+        self.post_token_request(model, "computeTokens", &json!({"contents": contents})).await
+    }
+
+    async fn post_token_request<T: Serialize + Sync, R: DeserializeOwned>(
+        &self,
+        model: &str,
+        method: &str,
+        request: &T,
+    ) -> Result<R> {
+        let descriptor = ModelDescriptor::parse(model)?;
+        let context = self.model_request_context(&descriptor);
+        let path = format!("/{}/{}:{method}", self.api_version(), context.resource_path);
+        let url = self.build_url_for_endpoint(&context.endpoint, &path);
+        let response = self.make_authenticated_request(&url, request).await?;
+        let status = response.status();
+        if status.is_success() {
+            return response.json().await.map_err(VertexError::Request);
+        }
+        let body = response.text().await?;
+        Err(serde_json::from_str::<ApiError>(&body)
+            .map_or_else(|_| VertexError::http(status.as_u16(), body), VertexError::from))
     }
 
     /// Count tokens in a simple text string (convenience method)
@@ -86,7 +129,7 @@ impl VertexClient {
     ///     ..Config::default()
     /// };
     /// let client = VertexClient::new(config).await?;
-    /// let token_count = client.count_text_tokens("gemini-2.0-flash-001", "Hello, world!").await?;
+    /// let token_count = client.count_text_tokens("gemini-3.8-flash", "Hello, world!").await?;
     ///
     /// println!("Token count: {}", token_count);
     /// # Ok(())
@@ -100,19 +143,6 @@ impl VertexClient {
         let request = CountTokensRequest::new(text);
         let response = self.count_tokens_impl(model, &request).await?;
         Ok(response.total_tokens)
-    }
-
-    /// Build the URL for token counting
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the model identifier cannot be parsed into the
-    /// required endpoint metadata.
-    fn build_count_tokens_url(&self, model: &str) -> Result<String> {
-        let descriptor = ModelDescriptor::parse(model)?;
-        let context = self.model_request_context(&descriptor);
-        let path = format!("/v1/{}:countTokens", context.resource_path);
-        Ok(self.build_url_for_endpoint(&context.endpoint, &path))
     }
 }
 

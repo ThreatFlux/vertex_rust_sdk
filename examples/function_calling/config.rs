@@ -1,10 +1,9 @@
 use std::{env, error::Error, fmt};
 
-use threatflux_vertex_rust_sdk::{GenerationConfig, Tool};
+use threatflux_vertex_rust_sdk::{config::DEFAULT_MODEL, GenerationConfig, Tool};
 
 use crate::schemas::build_tool;
 
-const DEFAULT_MODEL: &str = "gemini-2.0-flash-001";
 const DEFAULT_PROMPT: &str = "What's the weather like in Boston? Also, what's 25 multiplied by 4?";
 
 #[derive(Clone, Debug)]

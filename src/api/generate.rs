@@ -4,6 +4,7 @@ use crate::client::{effective_model_name, VertexClient};
 use crate::error::{Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
 use crate::models::{GenerateContentRequest, GenerateContentResponse, GenerateContentSegment};
+use crate::types::GenerationConfig;
 use serde::{de::DeserializeOwned, Serialize};
 use std::borrow::Cow;
 
@@ -42,7 +43,7 @@ impl VertexClient {
     ///
     /// # Arguments
     ///
-    /// * `model` - The model ID to use (e.g., "gemini-2.0-flash-001")
+    /// * `model` - The model ID to use (e.g., "gemini-3.8-flash")
     /// * `request` - The generation request containing content and configuration
     ///
     /// # Example
@@ -58,7 +59,7 @@ impl VertexClient {
     /// };
     /// let client = VertexClient::new(config).await?;
     /// let request = GenerateContentRequest::new("Explain quantum computing");
-    /// let response = client.generate_content("gemini-2.0-flash-001", &request).await?;
+    /// let response = client.generate_content("gemini-3.8-flash", &request).await?;
     ///
     /// if let Some(text) = response.text() {
     ///     println!("Generated: {}", text);
@@ -77,8 +78,8 @@ impl VertexClient {
         request: &GenerateContentRequest,
     ) -> Result<GenerateContentResponse> {
         let descriptor = ModelDescriptor::parse(model)?;
-        let request = prepare_generation_request(&descriptor, request)?;
-        let version = generation_api_version(&descriptor);
+        let request = self.prepare_generation_request(&descriptor, request)?;
+        let version = self.generation_api_version(&descriptor);
         self.post_generation(&descriptor, version, request.as_ref()).await
     }
 
@@ -98,9 +99,46 @@ impl VertexClient {
         continuation_token: Option<&str>,
     ) -> Result<GenerateContentSegment<GenerateContentResponse>> {
         let descriptor = ModelDescriptor::parse(model)?;
-        let request = prepare_generation_request(&descriptor, request)?;
+        let request = self.prepare_generation_request(&descriptor, request)?;
         let segment = SegmentRequest { request: request.as_ref(), continuation_token };
         self.post_generation(&descriptor, "v1beta1", &segment).await
+    }
+
+    /// The configured API version, except for models that only the beta serves.
+    pub(super) fn generation_api_version(&self, descriptor: &ModelDescriptor) -> &str {
+        let beta_only = descriptor.publisher() == "google"
+            && matches!(
+                effective_model_name(descriptor).as_str(),
+                "gemini-3.5-transcribe" | "gemini-3.5-transcribe-preview"
+            );
+        if beta_only {
+            "v1beta1"
+        } else {
+            self.api_version()
+        }
+    }
+
+    /// Adapt a request to the model and location that it is sent to.
+    pub(super) fn prepare_generation_request<'a>(
+        &self,
+        descriptor: &ModelDescriptor,
+        request: &'a GenerateContentRequest,
+    ) -> Result<Cow<'a, GenerateContentRequest>> {
+        let effective = request.effective();
+        let mut request = match effective {
+            Cow::Borrowed(request) => prepare_generation_request(descriptor, request)?,
+            Cow::Owned(request) => {
+                Cow::Owned(prepare_generation_request(descriptor, &request)?.into_owned())
+            }
+        };
+        // The API only accepts full cache names. Caches live in the location
+        // that serves their model, as `CacheApi::create_cache` puts them there.
+        if let Some(id) = request.cached_content.as_deref().filter(|name| !name.contains('/')) {
+            let context = self.model_request_context(descriptor);
+            let name = format!("{}/cachedContents/{id}", context.parent());
+            request.to_mut().cached_content = Some(name);
+        }
+        Ok(request)
     }
 
     async fn post_generation<T, R>(
@@ -131,28 +169,35 @@ impl VertexClient {
     }
 }
 
-#[derive(Serialize)]
 pub(super) struct SegmentRequest<'a> {
-    #[serde(flatten)]
     pub request: &'a GenerateContentRequest,
-    #[serde(rename = "continuationToken", skip_serializing_if = "Option::is_none")]
     pub continuation_token: Option<&'a str>,
 }
 
-pub(super) fn generation_api_version(descriptor: &ModelDescriptor) -> &'static str {
-    if descriptor.publisher() == "google"
-        && matches!(
-            effective_model_name(descriptor).as_str(),
-            "gemini-3.5-transcribe" | "gemini-3.5-transcribe-preview"
-        )
-    {
-        "v1beta1"
-    } else {
-        "v1"
+impl Serialize for SegmentRequest<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        let Some(token) = self.continuation_token else {
+            return self.request.serialize(serializer);
+        };
+        let mut fields = serde_json::to_value(self.request).map_err(serde::ser::Error::custom)?;
+        fields["continuationToken"] = token.into();
+        fields.serialize(serializer)
     }
 }
 
-pub(super) fn prepare_generation_request<'a>(
+const SAMPLING_OPTIONS: [&str; 3] = ["temperature", "topP", "topK"];
+
+fn has_sampling(config: &GenerationConfig) -> bool {
+    config.temperature.is_some()
+        || config.top_p.is_some()
+        || config.top_k.is_some()
+        || SAMPLING_OPTIONS.iter().any(|name| config.extra.contains_key(*name))
+}
+
+fn prepare_generation_request<'a>(
     descriptor: &ModelDescriptor,
     request: &'a GenerateContentRequest,
 ) -> Result<Cow<'a, GenerateContentRequest>> {
@@ -165,19 +210,20 @@ pub(super) fn prepare_generation_request<'a>(
     let model = effective_model_name(descriptor);
     let single_candidate = model.starts_with("gemini-4-") || model.starts_with("gemini-3.8-flash");
     let ignores_sampling = single_candidate
-        || model.starts_with("gemini-3.6-flash")
-        || model.starts_with("gemini-3.7-flash");
+        || ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-helium"]
+            .iter()
+            .any(|prefix| model.starts_with(prefix))
+        || model.starts_with("gemini-nano-banana-3");
     if !ignores_sampling {
         return Ok(Cow::Borrowed(request));
     }
-    if single_candidate && config.candidate_count.is_some_and(|count| count != 1) {
+    // A count that is not a whole number stays among the other options.
+    let refused = config.extra.contains_key("candidateCount")
+        || config.candidate_count.is_some_and(|count| count != 1);
+    if single_candidate && refused {
         return Err(VertexError::configuration(format!("{model} only returns one candidate")));
     }
-    if config.temperature.is_none()
-        && config.top_p.is_none()
-        && config.top_k.is_none()
-        && (!single_candidate || config.candidate_count.is_none())
-    {
+    if !has_sampling(config) && (!single_candidate || config.candidate_count.is_none()) {
         return Ok(Cow::Borrowed(request));
     }
 
@@ -185,6 +231,7 @@ pub(super) fn prepare_generation_request<'a>(
     config.temperature = None;
     config.top_p = None;
     config.top_k = None;
+    config.extra.retain(|name, _| !SAMPLING_OPTIONS.contains(&name.as_str()));
     if single_candidate {
         config.candidate_count = None;
     }
@@ -196,9 +243,7 @@ pub(super) fn prepare_generation_request<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        AuthProvider, FinishReason, FunctionDeclaration, GenerationConfig, ThinkingLevel, Tool,
-    };
+    use crate::{AuthProvider, FinishReason, FunctionDeclaration, ThinkingLevel, Tool};
     use mockito::{Matcher, Server};
     use serde_json::json;
 
@@ -242,10 +287,37 @@ mod tests {
     }
 
     #[test]
-    fn routes_transcription_and_its_alias_to_the_beta_endpoint() {
-        for model in ["gemini-3.5-transcribe", "gemini-3-5-transcribe-preview"] {
+    fn models_that_refuse_sampling_options_do_not_receive_them() {
+        let request = GenerateContentRequest::new("test");
+        for model in ["gemini-3.5-flash-lite", "gemini-helium", "gemini-nano-banana-3"] {
             let descriptor = ModelDescriptor::parse(model).unwrap();
-            assert_eq!(generation_api_version(&descriptor), "v1beta1");
+            let prepared = prepare_generation_request(&descriptor, &request).unwrap();
+            assert_eq!(
+                serde_json::to_value(prepared.as_ref()).unwrap()["generationConfig"],
+                json!({"maxOutputTokens": 2048, "candidateCount": 1})
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn uses_the_configured_api_version_and_the_beta_for_transcription() {
+        for configured in ["v1", "v1beta1"] {
+            let config = crate::config::Config {
+                project_id: "test-project".into(),
+                api_version: configured.into(),
+                ..Default::default()
+            };
+            let client = VertexClient::with_config_and_auth_provider(config, Box::new(TestAuth))
+                .await
+                .unwrap();
+            for (model, expected) in [
+                ("gemini-3.8-flash", configured),
+                ("gemini-3.5-transcribe", "v1beta1"),
+                ("gemini-3-5-transcribe-preview", "v1beta1"),
+            ] {
+                let descriptor = ModelDescriptor::parse(model).unwrap();
+                assert_eq!(client.generation_api_version(&descriptor), expected);
+            }
         }
     }
 

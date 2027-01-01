@@ -1,5 +1,6 @@
+use crate::api::sse::Decoder;
 use crate::error::{Result, VertexError};
-use futures_util::stream::Stream;
+use futures_util::stream::{self, Stream};
 use futures_util::StreamExt;
 use std::pin::Pin;
 
@@ -16,9 +17,9 @@ pub trait SsePayloadParser<T> {
 /// Shared SSE stream state used by streaming APIs.
 pub struct SseStreamState<P, T> {
     pub byte_stream: Pin<Box<dyn Stream<Item = reqwest::Result<bytes::Bytes>> + Send>>,
-    pub buffer: String,
     pub parser: P,
     pub finished: bool,
+    decoder: Decoder,
     _marker: std::marker::PhantomData<T>,
 }
 
@@ -29,26 +30,37 @@ impl<P, T> SseStreamState<P, T> {
     ) -> Self {
         Self {
             byte_stream,
-            buffer: String::new(),
             parser,
             finished: false,
+            decoder: Decoder::default(),
             _marker: std::marker::PhantomData,
         }
     }
 
-    /// Attempt to parse the next buffered event.
+    /// Attempt to parse the next buffered event, passing over those that the
+    /// parser skips, such as comments.
     ///
     /// # Errors
     ///
-    /// Returns an error when the underlying parser fails.
+    /// Returns an error when an event is not valid UTF-8 or the underlying parser
+    /// fails.
     pub fn try_parsed_event(&mut self) -> Result<Option<T>>
     where
         P: SsePayloadParser<T>,
     {
-        if let Some(event) = Self::next_event(&mut self.buffer, self.finished) {
-            return self.parser.parse(&event);
+        loop {
+            let mut event = self.decoder.next_event();
+            if event.is_none() && self.finished {
+                // The last event counts even when no blank line ends it.
+                event = self.decoder.finish();
+            }
+            let Some(event) = event else { return Ok(None) };
+            let event =
+                event.map_err(|error| VertexError::streaming(format!("UTF8 error: {error}")))?;
+            if let Some(event) = self.parser.parse(&event)? {
+                return Ok(Some(event));
+            }
         }
-        Ok(None)
     }
 
     /// Advance the underlying byte stream by one chunk.
@@ -59,8 +71,7 @@ impl<P, T> SseStreamState<P, T> {
     pub async fn advance(&mut self) -> Result<bool> {
         match self.byte_stream.as_mut().next().await {
             Some(Ok(bytes)) => {
-                let chunk = String::from_utf8_lossy(&bytes);
-                self.buffer.push_str(&chunk);
+                self.decoder.push(&bytes);
                 Ok(true)
             }
             Some(Err(e)) => Err(VertexError::streaming(format!("Stream error: {e}"))),
@@ -71,41 +82,23 @@ impl<P, T> SseStreamState<P, T> {
         }
     }
 
-    fn next_event(buffer: &mut String, finished: bool) -> Option<String> {
-        if buffer.is_empty() {
-            if finished {
-                let taken = std::mem::take(buffer);
-                return Self::clean_event(&taken);
+    /// Turn the event stream into a stream of parsed events.
+    pub(crate) fn into_events(self) -> Pin<Box<dyn Stream<Item = Result<T>> + Send>>
+    where
+        P: SsePayloadParser<T> + Send + 'static,
+        T: Send + 'static,
+    {
+        Box::pin(stream::try_unfold(self, |mut state| async move {
+            loop {
+                if let Some(event) = state.try_parsed_event()? {
+                    return Ok(Some((event, state)));
+                }
+                if state.finished {
+                    return Ok(None);
+                }
+                state.advance().await?;
             }
-            return None;
-        }
-
-        if let Some(idx) = buffer.find("\r\n\r\n") {
-            let event = buffer[..idx].to_string();
-            buffer.drain(..idx + 4);
-            return Self::clean_event(&event);
-        }
-
-        if let Some(idx) = buffer.find("\n\n") {
-            let event = buffer[..idx].to_string();
-            buffer.drain(..idx + 2);
-            return Self::clean_event(&event);
-        }
-
-        if finished {
-            let taken = std::mem::take(buffer);
-            return Self::clean_event(&taken);
-        }
-
-        None
-    }
-
-    fn clean_event(event: &str) -> Option<String> {
-        let trimmed = event.trim_matches(|c| c == '\r' || c == '\n');
-        if trimmed.is_empty() {
-            return None;
-        }
-        Some(trimmed.to_string())
+        }))
     }
 }
 
@@ -158,12 +151,92 @@ mod tests {
         assert!(state.try_parsed_event().unwrap().is_none());
     }
 
+    /// Skips `skip` events, as real parsers skip comments.
+    struct SkippingParser;
+
+    impl SsePayloadParser<String> for SkippingParser {
+        fn parse(&self, payload: &str) -> Result<Option<String>> {
+            Ok((payload != "skip").then(|| payload.to_string()))
+        }
+    }
+
+    async fn collect(chunks: Vec<&'static [u8]>) -> Vec<String> {
+        let chunks: Vec<_> = chunks.into_iter().map(|c| Ok(Bytes::from_static(c))).collect();
+        let state = SseStreamState::new(Box::pin(stream::iter(chunks)), SkippingParser);
+        state.into_events().map(|event| event.unwrap()).collect().await
+    }
+
+    #[tokio::test]
+    async fn characters_split_between_chunks_stay_whole() {
+        let text = "data: Grüße 🦀\n\n".as_bytes();
+        for split in 1..text.len() {
+            let (first, second) = text.split_at(split);
+            assert_eq!(collect(vec![first, second]).await, ["data: Grüße 🦀"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_byte_order_mark_does_not_hide_the_first_event() {
+        let chunks: Vec<&[u8]> = vec![b"\xef", b"\xbb\xbf", b"data: 1\n\n", b"\xef\xbb\xbf2"];
+        assert_eq!(collect(chunks).await, ["data: 1", "\u{feff}2"]);
+    }
+
+    #[tokio::test]
+    async fn events_end_with_any_line_ending() {
+        let text =
+            b"data: 1\n\r\ndata: 2\r\n\ndata: 3\r\rdata: 4\r\n\r\nid: 5\rdata: 5\n\ndata: 6\r\n\r";
+        let expected = ["data: 1", "data: 2", "data: 3", "data: 4", "id: 5\ndata: 5", "data: 6"];
+        for split in 0..text.len() {
+            let (first, second) = text.split_at(split);
+            assert_eq!(collect(vec![first, second]).await, expected, "split at {split}");
+        }
+        assert_eq!(collect(text.chunks(1).collect()).await, expected);
+    }
+
+    #[tokio::test]
+    async fn an_event_does_not_wait_for_the_next_one() {
+        for end in ["\n\n", "\r\n\r\n", "\r\r", "\n\r\n", "\r\n\r"] {
+            let chunk = Ok(Bytes::from(format!("data: 1{end}")));
+            let mut state =
+                SseStreamState::new(Box::pin(stream::iter(vec![chunk])), PassthroughParser);
+            assert!(state.advance().await.unwrap());
+            assert_eq!(state.try_parsed_event().unwrap().as_deref(), Some("data: 1"), "{end:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn text_that_is_not_utf_8_is_an_error() {
+        for input in [&b"one\n\na\xffb\n\ntwo\n\n"[..], b"one\n\nc\xf0\x9f"] {
+            let chunk = Ok(Bytes::from_static(input));
+            let state = SseStreamState::new(Box::pin(stream::iter(vec![chunk])), SkippingParser);
+            let events: Vec<_> = state.into_events().collect().await;
+            assert_eq!(events[0].as_ref().unwrap(), "one");
+            assert!(events[1].as_ref().unwrap_err().to_string().contains("UTF8 error"));
+            assert_eq!(events.len(), 2);
+        }
+    }
+
+    /// Moving the unread bytes for every line would copy terabytes here.
+    #[tokio::test]
+    async fn many_blank_lines_are_read_in_one_pass() {
+        let mut input = "\n".repeat(4 << 20).into_bytes();
+        input.extend_from_slice(b"one\n\n");
+        let input: &'static [u8] = input.leak();
+        assert_eq!(collect(vec![input, input]).await, ["one", "one"]);
+    }
+
+    #[tokio::test]
+    async fn no_event_is_lost_after_skipped_ones() {
+        let chunk: &[u8] = b"skip\n\nskip\n\none\n\n\n\nskip\r\n\r\ntwo\n\nskip\n\nthree";
+        assert_eq!(collect(vec![chunk]).await, ["one", "two", "three"]);
+    }
+
     #[test]
     fn ignores_empty_events() {
         let byte_stream = Box::pin(stream::iter(Vec::<reqwest::Result<Bytes>>::new()));
         let mut state = SseStreamState::new(byte_stream, PassthroughParser);
 
-        state.buffer = "\n\n".to_string();
+        state.decoder.push(b"\n\n");
         state.finished = true;
         assert!(state.try_parsed_event().unwrap().is_none());
     }

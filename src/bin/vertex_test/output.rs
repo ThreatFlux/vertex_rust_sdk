@@ -12,7 +12,7 @@ pub fn print_claude_blocks(blocks: &[ContentBlock]) {
     let mut citations: Vec<Citation> = Vec::new();
 
     for block in blocks {
-        match block {
+        match block.typed().as_ref() {
             ContentBlock::Text { text, citations: block_citations } => {
                 if !text.trim().is_empty() {
                     text_segments.push(text.clone());
@@ -35,7 +35,7 @@ pub fn print_claude_blocks(blocks: &[ContentBlock]) {
 }
 
 pub fn display_non_text_block(block: &ContentBlock) {
-    match block {
+    match block.typed().as_ref() {
         ContentBlock::ServerToolUse { name, input, .. } => display_server_tool_use(name, input),
         ContentBlock::ToolUse { name, input, .. } => display_custom_tool_use(name, input),
         ContentBlock::ToolResult { tool_use_id, content, is_error } => {
@@ -133,12 +133,8 @@ pub fn display_citations(citations: &[Citation]) {
     let mut unique: Vec<Citation> = Vec::new();
 
     for citation in citations {
-        let url = citation.url.trim();
-        if url.is_empty() {
-            continue;
-        }
-
-        if seen.insert(url.to_string()) {
+        let source = citation_source(citation);
+        if !source.is_empty() && seen.insert(source.to_string()) {
             unique.push(citation.clone());
         }
     }
@@ -149,10 +145,7 @@ pub fn display_citations(citations: &[Citation]) {
 
     println!("\n{}", "Citations:".bold().yellow());
     for (index, citation) in unique.iter().enumerate() {
-        let url = citation.url.trim();
-        let title = if citation.title.trim().is_empty() { url } else { citation.title.trim() };
-
-        println!("  {}. {} {}", index + 1, title.bold(), url.blue().underline());
+        println!("  {}. {}", index + 1, citation_heading(citation));
 
         if let Some(excerpt) = &citation.cited_text {
             let trimmed = excerpt.trim();
@@ -160,6 +153,29 @@ pub fn display_citations(citations: &[Citation]) {
                 println!("     \"{}\"", trimmed.italic());
             }
         }
+    }
+}
+
+/// The address, document title, or search result source that a citation names.
+fn citation_source(citation: &Citation) -> &str {
+    [Some(citation.url.as_str()), citation.document_title.as_deref(), citation.source.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|source| !source.is_empty())
+        .unwrap_or_default()
+}
+
+/// The title and the source of a citation, or the one of them that it has.
+fn citation_heading(citation: &Citation) -> String {
+    let title = citation.title.trim();
+    let source = citation_source(citation);
+    if !title.is_empty() && title != source {
+        format!("{} {}", title.bold(), source.blue().underline())
+    } else if citation.url.trim().is_empty() {
+        source.bold().to_string()
+    } else {
+        source.blue().underline().to_string()
     }
 }
 
@@ -179,13 +195,17 @@ pub fn pretty_json(value: &Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
 }
 
-pub const fn web_search_error_code_to_str(code: &WebSearchErrorCode) -> &'static str {
+pub fn web_search_error_code_to_str(code: &WebSearchErrorCode) -> &str {
     match code {
         WebSearchErrorCode::TooManyRequests => "too_many_requests",
         WebSearchErrorCode::InvalidInput => "invalid_input",
         WebSearchErrorCode::MaxUsesExceeded => "max_uses_exceeded",
         WebSearchErrorCode::QueryTooLong => "query_too_long",
         WebSearchErrorCode::Unavailable => "unavailable",
+        WebSearchErrorCode::InvalidToolInput => "invalid_tool_input",
+        WebSearchErrorCode::RequestTooLarge => "request_too_large",
+        WebSearchErrorCode::Other(code) => code,
+        _ => "unknown",
     }
 }
 
@@ -209,6 +229,23 @@ mod tests {
         assert!(!is_query_only(&json!({"query": ""})));
         assert!(!is_query_only(&json!({"query": "hi", "other": 1})));
         assert!(!is_query_only(&json!(["query"])));
+    }
+
+    #[test]
+    fn a_citation_without_an_address_names_its_document_once() {
+        let document =
+            Citation { document_title: Some("Handbook".to_string()), ..Default::default() };
+        assert_eq!(citation_heading(&document).matches("Handbook").count(), 1);
+
+        let page = Citation {
+            url: "https://example.com".to_string(),
+            title: "Example".to_string(),
+            ..Default::default()
+        };
+        let heading = citation_heading(&page);
+        assert!(heading.contains("Example") && heading.contains("https://example.com"));
+        let untitled = Citation { title: String::new(), ..page };
+        assert_eq!(citation_heading(&untitled).matches("https://example.com").count(), 1);
     }
 
     #[test]

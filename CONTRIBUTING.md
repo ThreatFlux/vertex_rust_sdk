@@ -15,7 +15,8 @@ Contributions are welcome! This guide covers development setup, commit conventio
 ## Development Setup
 
 ```bash
-# Consumer MSRV is Rust 1.96.0; repository development uses Rust 1.101.0
+# Installs rustup, which reads the development toolchain from rust-toolchain.toml.
+# The minimum supported version for consumers is `rust-version` in Cargo.toml.
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Build and run full CI locally
@@ -78,11 +79,12 @@ synchronized quickstart, and resolves local Markdown links.
 ```bash
 make test               # Unit tests (all features)
 make test-features      # Test feature combinations
-cargo test --doc        # Doc tests only
+make test-doc           # Doc tests only
 make docs-check         # README contract and local links
 
-# Integration tests (require GCP credentials)
-cargo test --all-features --features integration-tests
+# Integration tests (require GCP credentials and send billable requests)
+export GOOGLE_CLOUD_PROJECT="your-project-id"
+cargo test --locked --all-features --test integration_tests -- --ignored
 ```
 
 Tests that require a real cloud project are ignored by default. Keep them ignored

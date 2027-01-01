@@ -1,14 +1,15 @@
 use crate::claude::{
     ClaudeSseParser, MessageRequest, MessageResponse, RequestTool, StreamEvent, ToolChoice,
-    WebSearchToolType, CLAUDE_LONG_CONTEXT_BETA_TAG, CLAUDE_WEB_SEARCH_BETA_TAG,
-    CLAUDE_WEB_SEARCH_V2_BETA_TAG,
+    WebSearchToolType, CLAUDE_FAST_MODE_BETA_TAG, CLAUDE_LONG_CONTEXT_BETA_TAG,
+    CLAUDE_WEB_SEARCH_BETA_TAG, CLAUDE_WEB_SEARCH_V2_BETA_TAG,
 };
-use crate::client::VertexClient;
+use crate::client::{effective_model_name, VertexClient};
 use crate::error::{Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
 use crate::streaming_support::SseStreamState;
-use futures_util::stream::{self, Stream, TryStreamExt};
+use futures_util::stream::Stream;
 use reqwest::header;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::pin::Pin;
 
@@ -87,11 +88,9 @@ impl VertexClient {
                 let payload = payload.clone();
                 let extra_headers = extra_headers.clone();
                 async move {
-                    let token = self.get_auth_token().await?;
                     let mut request_builder = self
-                        .http_client()
-                        .post(&url)
-                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .authorize(self.http_client().post(&url))
+                        .await?
                         .header(header::CONTENT_TYPE, "application/json")
                         .header(header::ACCEPT, "text/event-stream");
 
@@ -116,42 +115,84 @@ impl VertexClient {
             return Err(VertexError::http(status, error_text));
         }
 
-        let byte_stream = response.bytes_stream();
-        let state = SseStreamState::new(Box::pin(byte_stream), ClaudeSseParser::new());
+        let state = SseStreamState::new(Box::pin(response.bytes_stream()), ClaudeSseParser::new());
+        Ok(state.into_events())
+    }
 
-        let stream = stream::try_unfold(state, |mut state| async move {
-            loop {
-                if let Some(event) = state.try_parsed_event()? {
-                    return Ok(Some((event, state)));
-                }
-
-                if !state.advance().await? {
-                    if let Some(event) = state.try_parsed_event()? {
-                        return Ok(Some((event, state)));
-                    }
-                    return Ok(None);
-                }
+    /// Count the input tokens of a Claude request without running it.
+    ///
+    /// Counts messages, system prompt, tools, thinking and output settings.
+    /// The result is an estimate that can differ slightly from the usage that
+    /// Claude reports. Claude refuses to count requests with server tools, such
+    /// as web search.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the model is not a Claude model, the request
+    /// fails, or the reply cannot be read.
+    pub async fn claude_count_tokens(&self, model: &str, request: &MessageRequest) -> Result<u32> {
+        let descriptor = ModelDescriptor::parse(model)?;
+        if descriptor.publisher() != "anthropic" {
+            return Err(VertexError::configuration("Expected a Claude model ID"));
+        }
+        let mut payload = claude_payload(request, false)?;
+        if let Some(fields) = payload.as_object_mut() {
+            for name in UNCOUNTED_FIELDS {
+                fields.remove(name);
             }
-        })
-        .into_stream();
+            fields.insert("model".to_string(), effective_model_name(&descriptor).into());
+        }
 
-        Ok(Box::pin(stream))
+        let counter = descriptor.sibling("count-tokens");
+        let context = self.model_request_context(&counter);
+        let path = format!("/v1/{}:rawPredict", context.resource_path);
+        let url = self.build_url_for_endpoint(&context.endpoint, &path);
+        let headers: Vec<_> = beta_header_value(request)
+            .map(|value| (ANTHROPIC_BETA_HEADER.to_string(), value))
+            .into_iter()
+            .collect();
+        let response =
+            self.make_authenticated_request_with_headers(&url, &payload, &headers).await?;
+        let status = response.status();
+        let body = response.text().await?;
+        if !status.is_success() {
+            return Err(VertexError::http(status.as_u16(), body));
+        }
+        Ok(serde_json::from_str::<TokenCount>(&body)?.input_tokens)
     }
 }
 
+#[derive(Deserialize)]
+struct TokenCount {
+    input_tokens: u32,
+}
+
+/// Request fields that only running a request takes.
+const UNCOUNTED_FIELDS: [&str; 7] =
+    ["max_tokens", "metadata", "stop_sequences", "stream", "temperature", "top_k", "top_p"];
+
 fn claude_payload(request: &MessageRequest, streaming: bool) -> Result<Value> {
+    let request = &*request.effective();
     let mut payload = serde_json::to_value(request).map_err(VertexError::Serialization)?;
     let fields = payload
         .as_object_mut()
         .ok_or_else(|| VertexError::configuration("Claude Messages payload must be an object"))?;
     fields.remove("beta");
+    fields.remove("citations");
+    if let Some(citations) = &request.citations {
+        let setting = json!(citations);
+        if let Some(messages) = fields.get_mut("messages") {
+            set_document_citations(messages, &setting);
+        }
+    }
     if streaming {
         fields.insert("stream".to_string(), Value::Bool(true));
     } else if fields.get("stream") == Some(&Value::Bool(true)) {
         fields.remove("stream");
     }
 
-    if let Some(choice) = &request.tool_choice {
+    let choice = request.tool_choice.as_ref();
+    if let Some(choice) = choice.filter(|_| !request.extra_params.contains_key("tool_choice")) {
         let value = match choice {
             ToolChoice::Auto => json!({"type": "auto"}),
             ToolChoice::Tool { name } => json!({"type": "tool", "name": name}),
@@ -185,13 +226,33 @@ fn claude_payload(request: &MessageRequest, streaming: bool) -> Result<Value> {
     if let Some(format) = payload
         .pointer_mut("/output_config/format")
         .and_then(Value::as_object_mut)
-        .filter(|_| request.output_config.is_some())
+        .filter(|_| !request.extra_params.contains_key("output_config"))
     {
         format.remove("name");
         format.remove("description");
     }
 
     Ok(payload)
+}
+
+/// Citations are a setting of each document, also inside tool results.
+fn set_document_citations(value: &mut Value, setting: &Value) {
+    match value {
+        Value::Array(values) => {
+            for value in values {
+                set_document_citations(value, setting);
+            }
+        }
+        Value::Object(block) if block.get("type") == Some(&json!("document")) => {
+            block.entry("citations").or_insert_with(|| setting.clone());
+        }
+        Value::Object(fields) => {
+            if let Some(content) = fields.get_mut("content") {
+                set_document_citations(content, setting);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn parse_claude_response(body: &str) -> Result<MessageResponse> {
@@ -214,6 +275,7 @@ fn parse_claude_response(body: &str) -> Result<MessageResponse> {
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 
 fn beta_header_value(request: &MessageRequest) -> Option<String> {
+    let request = &*request.effective();
     let mut tags: Vec<String> = Vec::new();
 
     if let Some(features) = &request.beta {
@@ -232,6 +294,11 @@ fn beta_header_value(request: &MessageRequest) -> Option<String> {
             maybe_push_beta_tag(&mut tags, CLAUDE_WEB_SEARCH_V2_BETA_TAG.to_string());
         }
         Some(WebSearchToolType::VertexWebSearch) | None => {}
+    }
+
+    // Some models refuse `speed` without it.
+    if request.extra_params.get("speed") == Some(&json!("fast")) {
+        maybe_push_beta_tag(&mut tags, CLAUDE_FAST_MODE_BETA_TAG.to_string());
     }
 
     if tags.is_empty() {
@@ -280,6 +347,8 @@ fn web_search_tool_version(request: &MessageRequest) -> Option<WebSearchToolType
     request.tools.as_ref().and_then(|tools| {
         tools.iter().find_map(|tool| match tool {
             RequestTool::WebSearch(ws) => Some(ws.tool_type.clone()),
+            // A web search tool with more options, such as a cache setting.
+            RequestTool::Other(tool) => WebSearchToolType::deserialize(&tool["type"]).ok(),
             RequestTool::Function(_) => None,
         })
     })

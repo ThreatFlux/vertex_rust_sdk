@@ -1,7 +1,10 @@
+use crate::unique_fields::private_json;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use super::code_execution::{CodeExecutionResult, ExecutableCode, Language, Outcome};
-use super::function_calling::{FunctionCall, FunctionResponse};
+use super::config::MediaResolution;
+use super::function_calling::{FunctionCall, FunctionResponse, ToolCall, ToolResponse};
 
 /// Thinking content from models with thinking mode enabled.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -10,11 +13,25 @@ pub struct ThinkingPart {
     pub content: String,
 }
 
-/// Content part - can be text, file data, function call, code execution, or thinking.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+private_json! {
 #[serde(untagged)]
+PartJson: Deserialize as "Part";
+
+/// Content part - can be text, file data, function call, code execution, or thinking.
+///
+/// Reading a reply never fails because of a part that this version does not
+/// know. Such a part is kept in [`Self::Other`].
+///
+/// Every part of a reply goes back to Vertex unchanged. One that this version
+/// would write in another way, such as one with a field that it does not know,
+/// is [`Self::Annotated`], like one with annotations. Read parts with accessors
+/// such as [`Self::as_text`] and [`Self::as_function_call`], which look inside
+/// it.
+#[derive(Debug, Clone, Serialize)]
+#[non_exhaustive]
 pub enum Part {
-    /// A content part with Vertex thought or speech metadata.
+    /// A content part with thought, speech, or media metadata, or with fields
+    /// that this version does not know.
     Annotated(AnnotatedPart),
 
     /// Text content.
@@ -61,6 +78,35 @@ pub enum Part {
         #[serde(rename = "thought")]
         thought: String,
     },
+
+    /// Call to a tool that Google runs.
+    ToolCall {
+        #[serde(rename = "toolCall")]
+        tool_call: ToolCall,
+    },
+
+    /// Output of a tool that Google runs.
+    ToolResponse {
+        #[serde(rename = "toolResponse")]
+        tool_response: ToolResponse,
+    },
+
+    /// Any other part, as its complete JSON object.
+    Other(Value),
+}
+}
+
+impl<'de> Deserialize<'de> for Part {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let json = Value::deserialize(deserializer)?;
+        let part = PartJson::deserialize(&json).map_err(serde::de::Error::custom)?;
+        if matches!(part, Self::Other(_)) || to_json(&part) == json {
+            return Ok(part);
+        }
+        let mut annotated = part.into_annotated();
+        annotated.original = Some(json);
+        Ok(Self::Annotated(annotated))
+    }
 }
 
 impl Part {
@@ -87,13 +133,15 @@ impl Part {
     /// Create an executable code part.
     #[must_use]
     pub const fn executable_code(language: Language, code: String) -> Self {
-        Self::ExecutableCode { executable_code: ExecutableCode { language, code } }
+        Self::ExecutableCode { executable_code: ExecutableCode { id: None, language, code } }
     }
 
     /// Create a code execution result part.
     #[must_use]
     pub const fn code_execution_result(outcome: Outcome, output: String) -> Self {
-        Self::CodeExecutionResult { code_execution_result: CodeExecutionResult { outcome, output } }
+        Self::CodeExecutionResult {
+            code_execution_result: CodeExecutionResult { id: None, outcome, output },
+        }
     }
 
     /// Create a thinking part.
@@ -105,17 +153,14 @@ impl Part {
     /// Create a text-to-speech part with an optional speaker and speaking style.
     #[must_use]
     pub fn speech_text(text: impl Into<String>, metadata: SpeechMetadata) -> Self {
-        Self::Annotated(AnnotatedPart {
-            metadata: PartMetadata { speech_metadata: Some(metadata), ..Default::default() },
-            part: Some(Box::new(Self::text(text))),
-        })
+        Self::text(text).annotate(|part| part.speech_metadata = Some(to_json(metadata)))
     }
 
     /// The opaque thought signature to preserve when sending this part back to Vertex.
     #[must_use]
     pub fn thought_signature(&self) -> Option<&str> {
         match self {
-            Self::Annotated(part) => part.metadata.thought_signature.as_deref(),
+            Self::Annotated(part) => part.metadata.thought_signature.as_ref()?.as_str(),
             _ => None,
         }
     }
@@ -125,7 +170,7 @@ impl Part {
     pub fn as_text(&self) -> Option<&str> {
         match self {
             Self::Text { text } => Some(text),
-            Self::Annotated(part) if part.metadata.thought != Some(true) => part
+            Self::Annotated(part) if part.metadata.is_answer() => part
                 .part
                 .as_deref()
                 .and_then(Self::as_text)
@@ -139,41 +184,85 @@ impl Part {
     pub fn as_thinking(&self) -> Option<&str> {
         match self {
             Self::Thinking { thought } => Some(thought),
-            Self::Annotated(part) if part.metadata.thought == Some(true) => {
-                part.part.as_deref()?.as_text()
-            }
-            _ => None,
-        }
-    }
-
-    /// Access a function call, including any call ID.
-    #[must_use]
-    pub fn as_function_call(&self) -> Option<&FunctionCall> {
-        match self.payload()? {
-            Self::FunctionCall { function_call } => Some(function_call),
-            _ => None,
-        }
-    }
-
-    /// Access generated or supplied inline media, including images and audio.
-    #[must_use]
-    pub fn as_inline_data(&self) -> Option<&InlineData> {
-        match self.payload()? {
-            Self::InlineData { inline_data } => Some(inline_data),
+            Self::Annotated(part) => match part.metadata.thought.as_ref()? {
+                Value::Bool(true) => part.part.as_deref()?.as_text(),
+                Value::String(thought) => Some(thought),
+                _ => None,
+            },
             _ => None,
         }
     }
 
     /// Access transcription details such as speaker labels and word timings.
     #[must_use]
-    pub const fn audio_transcription(&self) -> Option<&serde_json::Value> {
+    pub const fn audio_transcription(&self) -> Option<&Value> {
         match self {
             Self::Annotated(part) => part.metadata.audio_transcription.as_ref(),
             _ => None,
         }
     }
 
-    pub(crate) fn payload(&self) -> Option<&Self> {
+    /// Use only a section of a video, or sample it at another frame rate.
+    #[must_use]
+    pub fn with_video_metadata(self, metadata: VideoMetadata) -> Self {
+        self.annotate(|part| part.video_metadata = Some(to_json(metadata)))
+    }
+
+    /// Set how closely the model looks at this image, video, or document.
+    #[must_use]
+    pub fn with_media_resolution(self, level: MediaResolution) -> Self {
+        self.annotate(|part| part.media_resolution = Some(json!({ "level": level })))
+    }
+
+    /// Set how the model processes this video: `STATIC` or `AGENTIC`.
+    #[must_use]
+    pub fn with_media_processing(self, strategy: impl Into<String>) -> Self {
+        self.annotate(|part| part.media_processing = Some(Value::String(strategy.into())))
+    }
+
+    /// Set how the model uses this input image: `BASE_IMAGE` or `MASK`.
+    #[must_use]
+    pub fn with_image_reference_type(self, reference_type: impl Into<String>) -> Self {
+        let metadata = json!({ "referenceType": reference_type.into() });
+        self.annotate(|part| part.image_metadata = Some(metadata))
+    }
+
+    /// Use only some pages or layers of a document.
+    #[must_use]
+    pub fn with_document_metadata(self, metadata: DocumentMetadata) -> Self {
+        self.annotate(|part| part.document_metadata = Some(to_json(metadata)))
+    }
+
+    /// Use only some sheets, cells, or layers of a spreadsheet.
+    #[must_use]
+    pub fn with_spreadsheet_metadata(self, metadata: SpreadsheetMetadata) -> Self {
+        self.annotate(|part| part.spreadsheet_metadata = Some(to_json(metadata)))
+    }
+
+    /// Use only a section of an audio recording.
+    #[must_use]
+    pub fn with_audio_metadata(self, metadata: AudioMetadata) -> Self {
+        self.annotate(|part| part.audio_metadata = Some(to_json(metadata)))
+    }
+
+    fn annotate(self, set: impl FnOnce(&mut PartMetadata)) -> Self {
+        let mut annotated = self.into_annotated();
+        set(&mut annotated.metadata);
+        Self::Annotated(annotated)
+    }
+
+    fn into_annotated(self) -> AnnotatedPart {
+        match self {
+            Self::Annotated(annotated) => annotated,
+            part => AnnotatedPart {
+                metadata: Box::default(),
+                part: Some(Box::new(part)),
+                original: None,
+            },
+        }
+    }
+
+    fn payload(&self) -> Option<&Self> {
         match self {
             Self::Annotated(part) => part.part.as_deref(),
             _ => Some(self),
@@ -181,31 +270,87 @@ impl Part {
     }
 }
 
+macro_rules! payload_accessors {
+    ($($(#[$doc:meta])* $accessor:ident: $variant:ident { $field:ident } -> $type:ty;)+) => {
+        impl Part {
+            $($(#[$doc])*
+            #[must_use]
+            pub fn $accessor(&self) -> Option<&$type> {
+                match self.payload()? {
+                    Self::$variant { $field } => Some($field),
+                    _ => None,
+                }
+            })+
+        }
+    };
+}
+
+payload_accessors! {
+    /// Access a function call, including any call ID.
+    as_function_call: FunctionCall { function_call } -> FunctionCall;
+    /// Access the response to a function call.
+    as_function_response: FunctionResponse { function_response } -> FunctionResponse;
+    /// Access generated or supplied inline media, including images and audio.
+    as_inline_data: InlineData { inline_data } -> InlineData;
+    /// Access a reference to a file.
+    as_file_data: FileData { file_data } -> FileData;
+    /// Access code that the model wrote and ran.
+    as_executable_code: ExecutableCode { executable_code } -> ExecutableCode;
+    /// Access the result of code that the model ran.
+    as_code_execution_result: CodeExecutionResult { code_execution_result } -> CodeExecutionResult;
+    /// Access a call to a tool that Google runs.
+    as_tool_call: ToolCall { tool_call } -> ToolCall;
+    /// Access the output of a tool that Google runs.
+    as_tool_response: ToolResponse { tool_response } -> ToolResponse;
+}
+
 /// A part with its model-provided metadata retained for subsequent turns.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "AnnotatedPartWire")]
 pub struct AnnotatedPart {
+    metadata: Box<PartMetadata>,
+    part: Option<Box<Part>>,
+    /// The part as Vertex sent it, when `part` would be written in another way.
+    original: Option<Value>,
+}
+
+impl Serialize for AnnotatedPart {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let part = self.original.clone().unwrap_or_else(|| to_json(&self.part));
+        let mut fields = part.as_object().cloned().unwrap_or_default();
+        if let Value::Object(metadata) = to_json(&self.metadata) {
+            fields.extend(metadata);
+        }
+        fields.serialize(serializer)
+    }
+}
+
+#[derive(Deserialize)]
+struct AnnotatedPartWire {
     #[serde(flatten)]
-    metadata: PartMetadata,
-    #[serde(
-        flatten,
-        serialize_with = "serialize_payload",
-        deserialize_with = "deserialize_payload",
-        skip_serializing_if = "Option::is_none"
-    )]
+    metadata: Box<PartMetadata>,
+    #[serde(flatten, deserialize_with = "deserialize_payload")]
     part: Option<Box<Part>>,
 }
 
-// Convert through a JSON object to keep the recursive part on a single
-// serializer and deserializer type when flattened.
-#[allow(clippy::ref_option)]
-fn serialize_payload<S: serde::Serializer>(
-    part: &Option<Box<Part>>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    let value = serde_json::to_value(part).map_err(serde::ser::Error::custom)?;
-    value.serialize(serializer)
+impl TryFrom<AnnotatedPartWire> for AnnotatedPart {
+    type Error = &'static str;
+
+    fn try_from(wire: AnnotatedPartWire) -> Result<Self, Self::Error> {
+        if wire.part.is_none() && wire.metadata.is_only_thought_text() {
+            return Err("the thought is the content of the part");
+        }
+        Ok(Self { metadata: wire.metadata, part: wire.part, original: None })
+    }
 }
 
+// The types of this module always have a JSON form.
+fn to_json(value: impl Serialize) -> Value {
+    serde_json::to_value(value).unwrap_or_default()
+}
+
+// Read through a JSON object to keep the recursive part on a single deserializer
+// type when flattened.
 fn deserialize_payload<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Box<Part>>, D::Error> {
@@ -213,48 +358,125 @@ fn deserialize_payload<'de, D: serde::Deserializer<'de>>(
     if payload.is_empty() {
         return Ok(None);
     }
-    let part = serde_json::from_value(serde_json::Value::Object(payload))
-        .map_err(serde::de::Error::custom)?;
-    Ok(Some(part))
+    let part = PartJson::deserialize(Value::Object(payload)).map_err(serde::de::Error::custom)?;
+    Ok(Some(Box::new(part)))
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", try_from = "PartMetadataWire")]
-struct PartMetadata {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    thought_signature: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    thought: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    speech_metadata: Option<SpeechMetadata>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    audio_transcription: Option<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PartMetadataWire {
-    thought_signature: Option<String>,
-    thought: Option<bool>,
-    speech_metadata: Option<SpeechMetadata>,
-    audio_transcription: Option<serde_json::Value>,
-}
-
-impl TryFrom<PartMetadataWire> for PartMetadata {
-    type Error = &'static str;
-
-    fn try_from(wire: PartMetadataWire) -> Result<Self, Self::Error> {
-        let PartMetadataWire { thought_signature, thought, speech_metadata, audio_transcription } =
-            wire;
-        if thought_signature.is_none()
-            && thought.is_none()
-            && speech_metadata.is_none()
-            && audio_transcription.is_none()
-        {
-            return Err("part has no annotations");
+// Annotations stay JSON, so one that this version does not know is kept and can't
+// turn a thought into answer text.
+macro_rules! part_metadata {
+    ($($field:ident),+ $(,)?) => {
+        #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+        #[serde(rename_all = "camelCase", try_from = "PartMetadataWire")]
+        struct PartMetadata {
+            $(#[serde(skip_serializing_if = "Option::is_none")]
+            $field: Option<Value>,)+
         }
-        Ok(Self { thought_signature, thought, speech_metadata, audio_transcription })
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PartMetadataWire {
+            $($field: Option<Value>,)+
+        }
+
+        impl TryFrom<PartMetadataWire> for PartMetadata {
+            type Error = &'static str;
+
+            fn try_from(wire: PartMetadataWire) -> Result<Self, Self::Error> {
+                if $(wire.$field.is_none())&&+ {
+                    return Err("part has no annotations");
+                }
+                Ok(Self { $($field: wire.$field),+ })
+            }
+        }
+    };
+}
+
+part_metadata! {
+    thought_signature,
+    thought,
+    speech_metadata,
+    audio_transcription,
+    video_metadata,
+    media_resolution,
+    media_processing,
+    image_metadata,
+    document_metadata,
+    spreadsheet_metadata,
+    audio_metadata,
+}
+
+impl PartMetadata {
+    /// Whether this is the whole of a [`Part::Thinking`].
+    fn is_only_thought_text(&self) -> bool {
+        matches!(&self.thought, Some(Value::String(_)))
+            && Self { thought: None, ..self.clone() } == Self::default()
     }
+
+    /// Whether the part belongs to the answer, not to the model's thinking.
+    fn is_answer(&self) -> bool {
+        self.thought.as_ref().is_none_or(|thought| *thought == json!(false))
+    }
+}
+
+/// Which section of a video to use, and how to sample it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoMetadata {
+    /// Start of the section, such as `10s`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_offset: Option<String>,
+    /// End of the section, such as `25.5s`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_offset: Option<String>,
+    /// Frames per second to look at, up to 24. Vertex uses 1 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fps: Option<f64>,
+    /// Layers to use: `FRAMES`, `AUDIO`, or `TRANSCRIPT`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub content_layers: Vec<String>,
+}
+
+/// Which pages and layers of a document to use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentMetadata {
+    /// First page, counted from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_page: Option<i32>,
+    /// Last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_page: Option<i32>,
+    /// Layers to use: `PAGE_IMAGE` or `PAGE_TEXT`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub content_layers: Vec<String>,
+}
+
+/// Which cells and layers of a spreadsheet to use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpreadsheetMetadata {
+    /// Sheet to use, counted from 1. Vertex uses all of them by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sheet_index: Option<i32>,
+    /// Cells to use, such as `A1:D10`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visible_cells: Option<String>,
+    /// Layers to use: `DATA`, `FORMULAS`, or `VISUAL`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub content_layers: Vec<String>,
+}
+
+/// Which section of an audio recording to use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioMetadata {
+    /// Start of the section, such as `10s`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_offset: Option<String>,
+    /// End of the section, such as `25.5s`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_offset: Option<String>,
 }
 
 /// Directions for a Gemini text-to-speech segment.

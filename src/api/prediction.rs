@@ -52,13 +52,8 @@ impl VertexClient {
         let path = format!("/v1/{}:{method}", context.resource_path);
         let url = self.build_url_for_endpoint(&context.endpoint, &path);
         // A prediction POST can create a billable job. Leave retry decisions to the caller.
-        let response = self
-            .http_client()
-            .post(url)
-            .bearer_auth(self.get_auth_token().await?)
-            .json(request)
-            .send()
-            .await?;
+        let response =
+            self.authorize(self.http_client().post(url)).await?.json(request).send().await?;
         let status = response.status();
         if status.is_success() {
             Ok(response.json().await?)

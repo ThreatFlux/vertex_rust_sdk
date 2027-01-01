@@ -5,7 +5,11 @@ use std::env;
 
 use crate::model_descriptor::ModelDescriptor;
 
-pub const DEFAULT_ANTHROPIC_LOCATION: &str = "us-east5";
+/// Location for Claude models when none is configured.
+///
+/// Regional endpoints only serve older Claude models, so new ones need the
+/// global endpoint or a multi-region.
+pub const DEFAULT_ANTHROPIC_LOCATION: &str = "global";
 /// Default Gemini model for general-purpose generation.
 pub const DEFAULT_MODEL: &str = "gemini-3.8-flash";
 
@@ -33,7 +37,7 @@ pub struct Config {
     /// Model to use (e.g., "gemini-3.8-flash" or "claude-sonnet-5-5")
     pub model: String,
 
-    /// Optional publisher-specific location overrides (e.g., Anthropic -> us-east5)
+    /// Optional publisher-specific location overrides (e.g., Anthropic -> eu)
     #[serde(default)]
     pub publisher_locations: HashMap<String, String>,
 
@@ -49,8 +53,7 @@ impl Config {
     ///
     /// Returns an error when the required environment variables cannot be read.
     pub fn new() -> Result<Self> {
-        let mut publisher_locations = Self::publisher_locations_from_env();
-        Self::ensure_default_publisher_locations(&mut publisher_locations);
+        let publisher_locations = Self::publisher_locations_from_env();
 
         Ok(Self {
             project_id: Self::get_project_id()?,
@@ -94,8 +97,7 @@ impl Config {
     /// Returns an error when required environment variables are missing or
     /// invalid.
     pub fn from_env() -> Result<Self> {
-        let mut publisher_locations = Self::publisher_locations_from_env();
-        Self::ensure_default_publisher_locations(&mut publisher_locations);
+        let publisher_locations = Self::publisher_locations_from_env();
 
         Ok(Self {
             project_id: Self::get_project_id()?,
@@ -125,8 +127,6 @@ impl Config {
 
         let mut parsed: Self = toml::from_str(&content)
             .with_context(|| format!("Failed to parse config file: {}", path_ref.display()))?;
-
-        Self::ensure_default_publisher_locations(&mut parsed.publisher_locations);
 
         // Allow environment variables to override Anthropics location even when using config files.
         if let Some(env_override) = Self::anthropic_location_override() {
@@ -181,6 +181,14 @@ impl Config {
             anyhow::bail!("Region is required");
         }
 
+        // A location becomes part of the host that receives the credentials.
+        let publisher_locations = self.publisher_locations.values().map(|location| location.trim());
+        for location in publisher_locations.chain([self.region.as_str()]) {
+            if !is_location(location) {
+                anyhow::bail!("Invalid location: {location:?}");
+            }
+        }
+
         if !["v1", "v1beta1"].contains(&self.api_version.as_str()) {
             anyhow::bail!("Invalid API version. Must be 'v1' or 'v1beta1'");
         }
@@ -194,12 +202,6 @@ impl Config {
             map.insert("anthropic".to_string(), location);
         }
         map
-    }
-
-    fn ensure_default_publisher_locations(map: &mut HashMap<String, String>) {
-        if map.get("anthropic").is_none_or(|value| value.trim().is_empty()) {
-            map.insert("anthropic".to_string(), DEFAULT_ANTHROPIC_LOCATION.to_string());
-        }
     }
 
     pub(crate) fn anthropic_location_override() -> Option<String> {
@@ -217,9 +219,6 @@ impl Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut publisher_locations = HashMap::new();
-        publisher_locations.insert("anthropic".to_string(), DEFAULT_ANTHROPIC_LOCATION.to_string());
-
         Self {
             project_id: String::new(),
             region: "us-central1".to_string(),
@@ -228,10 +227,15 @@ impl Default for Config {
             max_retries: Self::get_max_retries(),
             debug: false,
             model: DEFAULT_MODEL.to_string(),
-            publisher_locations,
+            publisher_locations: HashMap::new(),
             base_url_override: None,
         }
     }
+}
+
+/// Whether a value can be a location: letters, digits and hyphens only.
+pub(crate) fn is_location(value: &str) -> bool {
+    value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 /// Resolve the Vertex endpoint hostname for a given region/location.

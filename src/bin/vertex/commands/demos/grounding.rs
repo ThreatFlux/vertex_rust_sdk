@@ -286,33 +286,31 @@ mod tests {
                     role: "model".to_string(),
                     parts: vec![Part::Text { text: "grounded answer".to_string() }],
                 },
-                finish_reason: None,
-                safety_ratings: vec![],
-                index: None,
+                ..Default::default()
             }],
             usage_metadata: Some(UsageMetadata {
                 prompt_token_count: 5,
                 candidates_token_count: Some(15),
                 total_token_count: 20,
-                traffic_type: None,
-                modality_token_count: None,
+                ..Default::default()
             }),
             grounding_metadata: Some(GroundingMetadata {
                 web_search_queries: Some(vec!["rust".into()]),
-                search_entry_point: None,
                 grounding_chunks: Some(vec![GroundingChunk {
                     content: Some("sample content".into()),
                     uri: Some("https://example.com".into()),
                     title: Some("Example".into()),
+                    ..Default::default()
                 }]),
                 grounding_supports: Some(vec![GroundingSupport {
                     grounding_chunk_indices: Some(vec![0]),
                     confidence_score: Some(0.8),
-                    start_index: None,
-                    end_index: None,
                     text: Some("grounded answer".into()),
+                    ..Default::default()
                 }]),
+                ..Default::default()
             }),
+            ..Default::default()
         }
     }
 
@@ -340,12 +338,9 @@ mod tests {
                             role: "model".into(),
                             parts: vec![Part::Text { text: "partial".into() }],
                         },
-                        finish_reason: None,
-                        safety_ratings: vec![],
-                        index: None,
+                        ..Default::default()
                     }],
-                    usage_metadata: None,
-                    grounding_metadata: None,
+                    ..Default::default()
                 },
                 StreamingResponse {
                     candidates: vec![Candidate {
@@ -353,18 +348,16 @@ mod tests {
                             role: "model".into(),
                             parts: vec![Part::Text { text: "complete".into() }],
                         },
-                        finish_reason: None,
-                        safety_ratings: vec![],
-                        index: None,
+                        ..Default::default()
                     }],
                     usage_metadata: Some(UsageMetadata {
                         prompt_token_count: 1,
                         candidates_token_count: Some(2),
                         total_token_count: 3,
-                        traffic_type: None,
-                        modality_token_count: None,
+                        ..Default::default()
                     }),
                     grounding_metadata: response_with_grounding().grounding_metadata,
+                    ..Default::default()
                 },
             ],
         };

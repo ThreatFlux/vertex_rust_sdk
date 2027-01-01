@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import ssl
-# Docker/OpenSSL argv execution is intentional; see docs/security/validation-script-review.md.
+# Only fixed docker and openssl commands run here, as argument lists without a shell.
 import subprocess  # nosec B404
 import tempfile
 import threading

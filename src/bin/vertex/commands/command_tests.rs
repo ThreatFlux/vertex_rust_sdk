@@ -48,7 +48,7 @@ async fn generation_and_cache_commands_use_mock_server() {
         )
         .create();
 
-    let cache_path = "/v1/projects/test-project/locations/us-central1/cachedContents";
+    let cache_path = "/v1/projects/test-project/locations/global/cachedContents";
     let cache_list_mock = server
         .mock("GET", cache_path)
         .match_query(Matcher::Any)
@@ -58,7 +58,7 @@ async fn generation_and_cache_commands_use_mock_server() {
         .with_body(
             json!({
                 "cachedContents": [{
-                    "name": format!("{cache_path}/demo-cache"),
+                    "name": format!("{}/demo-cache", cache_path.trim_start_matches("/v1/")),
                     "displayName": "Demo",
                     "ttl": "60s",
                     "contents": [{
@@ -79,7 +79,7 @@ async fn generation_and_cache_commands_use_mock_server() {
         .with_header("content-type", "application/json")
         .with_body(
             json!({
-                "name": format!("{cache_path}/created-cache"),
+                "name": format!("{}/created-cache", cache_path.trim_start_matches("/v1/")),
                 "displayName": "created-cache",
                 "ttl": "120s",
                 "contents": [{
@@ -92,8 +92,10 @@ async fn generation_and_cache_commands_use_mock_server() {
         .create();
 
     generation::generate("hello", "gemini-1.5-flash", 0.0, 128, None).await.unwrap();
-    cache::cache_list(Some(5)).await.unwrap();
-    cache::cache_create(Some("hello"), None, Some("demo-cache"), 120, None).await.unwrap();
+    cache::cache_list(None, Some(5)).await.unwrap();
+    cache::cache_create(Some("hello"), None, Some("demo-cache"), 120, None, "gemini-3.8-flash")
+        .await
+        .unwrap();
 
     generate_mock.assert();
     cache_list_mock.assert();

@@ -73,11 +73,7 @@ pub mod tests {
 
     #[tokio::test]
     async fn mock_records_requests_and_models() {
-        let response = GenerateContentResponse {
-            candidates: vec![],
-            usage_metadata: None,
-            grounding_metadata: None,
-        };
+        let response = GenerateContentResponse { ..Default::default() };
         let mock = MockContentGenerator::new(vec![response.clone()]);
 
         let request = GenerateContentRequest::new("hi");

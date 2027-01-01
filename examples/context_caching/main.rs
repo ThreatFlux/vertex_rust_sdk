@@ -4,7 +4,7 @@ mod demo;
 mod metrics;
 mod output;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use client::VertexContextCacheClient;
 use content::{cached_document, RUST_GUIDE};
 use demo::ContextCachingDemo;
@@ -27,30 +27,31 @@ async fn main() -> Result<()> {
         .with_questions(content::questions())
         .with_pause_between(content::REQUEST_PAUSE);
     let created_cache = demo.create_cache(cached_content).await?;
-    let cache_id = created_cache.cache_id().unwrap_or_else(|| "unknown".to_string());
-    print_cache_created(&cache_id, &created_cache);
+    // Keep the full name: it says which location holds the cache.
+    let cache_name = created_cache.name.clone().context("the new cache has no name")?;
+    print_cache_created(&cache_name, &created_cache);
 
     println!("\n🔍 Step 2: Comparing performance with and without cache");
     println!("--------------------------------------------------------");
     let without_cache = demo.run_questions(None).await?;
     print_run_summary("WITHOUT cache", &without_cache);
 
-    let with_cache = demo.run_questions(Some(&cache_id)).await?;
+    let with_cache = demo.run_questions(Some(&cache_name)).await?;
     print_run_summary("WITH cache", &with_cache);
 
     let savings = compare_runs(&without_cache, &with_cache);
     print_comparison(savings, &without_cache, &with_cache);
 
-    let cache_details = demo.cache_details(&cache_id).await?;
+    let cache_details = demo.cache_details(&cache_name).await?;
     print_cache_details(&cache_details);
 
     let cache_list = demo.list_caches(Some(10)).await?;
     print_cache_list(&cache_list);
 
-    let updated_cache = demo.update_ttl_hours(&cache_id, 4).await?;
+    let updated_cache = demo.update_ttl_hours(&cache_name, 4).await?;
     print_updated_ttl(&updated_cache);
 
-    demo.cleanup(&cache_id).await?;
+    demo.cleanup(&cache_name).await?;
     print_cleanup();
     print_best_practices();
 

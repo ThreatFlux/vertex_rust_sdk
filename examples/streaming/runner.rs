@@ -187,12 +187,11 @@ mod tests {
                     role: "model".to_string(),
                     parts: vec![Part::Text { text: text.to_string() }],
                 },
-                finish_reason: None,
-                safety_ratings: vec![],
                 index: Some(0),
+                ..Default::default()
             }],
             usage_metadata: if is_final { usage } else { None },
-            grounding_metadata: None,
+            ..Default::default()
         }
     }
 
@@ -201,8 +200,7 @@ mod tests {
             prompt_token_count: prompt,
             candidates_token_count: Some(response),
             total_token_count: total,
-            traffic_type: None,
-            modality_token_count: None,
+            ..Default::default()
         }
     }
 

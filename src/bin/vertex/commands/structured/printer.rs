@@ -129,18 +129,15 @@ mod tests {
                     role: "model".to_string(),
                     parts: vec![Part::Text { text: "{\"hello\":\"world\"}".to_string() }],
                 },
-                finish_reason: None,
-                safety_ratings: vec![],
-                index: None,
+                ..Default::default()
             }],
             usage_metadata: Some(UsageMetadata {
                 prompt_token_count: 10,
                 candidates_token_count: Some(20),
                 total_token_count: 30,
-                traffic_type: None,
-                modality_token_count: None,
+                ..Default::default()
             }),
-            grounding_metadata: None,
+            ..Default::default()
         }
     }
 
@@ -151,12 +148,9 @@ mod tests {
                     role: "model".to_string(),
                     parts: vec![Part::Text { text: "hello".to_string() }],
                 },
-                finish_reason: None,
-                safety_ratings: vec![],
-                index: None,
+                ..Default::default()
             }],
-            usage_metadata: None,
-            grounding_metadata: None,
+            ..Default::default()
         }
     }
 

@@ -6,6 +6,56 @@ use crate::models::{GenerateContentRequest, GenerateContentResponse};
 use crate::types::{Content, FunctionCall, FunctionDeclaration, FunctionResponse, Part, Tool};
 use serde_json::Value;
 
+/// Whether an entry of the tools has a tool in it, and nothing malformed. The tool
+/// itself can be one that this version does not know.
+fn names_a_tool(tool: &Tool) -> bool {
+    let tool = serde_json::to_value(tool).unwrap_or_default();
+    tool.as_object().is_some_and(|fields| {
+        let mut tools = fields.iter().filter(|(_, tool)| !tool.is_null());
+        fields.keys().all(|name| is_field_name(name))
+            && tools.all(|(name, tool)| is_well_formed(name, tool))
+            && fields.values().any(is_filled)
+    })
+}
+
+/// Whether this can be the name of a field in the API.
+fn is_field_name(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_alphabetic())
+        && name.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '_')
+}
+
+/// Whether a tool has the right shape. Its options are left to the API, which can
+/// have newer ones.
+fn is_well_formed(name: &str, tool: &Value) -> bool {
+    let declared =
+        |function: &Value| function["name"].as_str().is_some_and(|name| !name.trim().is_empty());
+    // The API reads both spellings of a name.
+    match name.replace('_', "").to_ascii_lowercase().as_str() {
+        "functiondeclarations" => {
+            tool.as_array().is_some_and(|functions| functions.iter().all(declared))
+        }
+        "codeexecution"
+        | "computeruse"
+        | "enterprisewebsearch"
+        | "exaaisearch"
+        | "googlemaps"
+        | "googlesearch"
+        | "googlesearchretrieval"
+        | "parallelaisearch"
+        | "retrieval"
+        | "urlcontext" => tool.is_object(),
+        _ => is_filled(tool),
+    }
+}
+
+/// Every tool is an object, or a list of them.
+fn is_filled(value: &Value) -> bool {
+    value.is_object()
+        || value
+            .as_array()
+            .is_some_and(|list| !list.is_empty() && list.iter().all(Value::is_object))
+}
+
 impl VertexClient {
     /// Generate content with function calling capabilities
     ///
@@ -48,7 +98,7 @@ impl VertexClient {
     /// let request = GenerateContentRequest::new("What's the weather in Paris?")
     ///     .with_tools(vec![tool]);
     ///
-    /// let response = client.generate_with_functions("gemini-2.0-flash-001", &request).await?;
+    /// let response = client.generate_with_functions("gemini-3.8-flash", &request).await?;
     ///
     /// for function_call in response.function_calls() {
     ///     println!("Function called: {}", function_call.name);
@@ -59,17 +109,19 @@ impl VertexClient {
     ///
     /// # Errors
     ///
-    /// Returns an error when no tools are configured on the request or when
-    /// the underlying API call fails.
+    /// Returns an error when no tools are configured on the request, when one of
+    /// them is empty or malformed, or when the underlying API call fails.
     pub async fn generate_with_functions(
         &self,
         model: &str,
         request: &GenerateContentRequest,
     ) -> Result<GenerateContentResponse> {
-        // Ensure we have tools defined
-        if request.tools.as_ref().is_none_or(Vec::is_empty) {
+        // An override that is not a list of tools leaves the typed list empty.
+        let effective = request.effective();
+        let tools = effective.tools.as_deref().unwrap_or_default();
+        if tools.is_empty() || !tools.iter().all(names_a_tool) {
             return Err(VertexError::configuration(
-                "No tools defined in request for function calling",
+                "No tools defined in request for function calling, or one of them is empty or malformed",
             ));
         }
 
@@ -139,7 +191,7 @@ impl VertexClient {
     /// };
     ///
     /// let _response = client
-    ///     .execute_function_calling_flow("gemini-2.0-flash-001", &request, executor)
+    ///     .execute_function_calling_flow("gemini-3.8-flash", &request, executor)
     ///     .await?;
     /// # Ok(())
     /// # }
@@ -169,12 +221,10 @@ impl VertexClient {
         }
 
         // Step 2: Build conversation with function calls and responses
-        let mut conversation = request.contents.clone();
+        let mut final_request = request.effective().into_owned();
 
         // Add the model's response with function calls
-        if let Some(candidate) = initial_response.candidates.first() {
-            conversation.push(candidate.content.clone());
-        }
+        final_request.push_contents(initial_response.candidates.first().map(|c| c.content.clone()));
 
         // Step 3: Execute function calls and add responses
         let parts = function_calls
@@ -187,20 +237,9 @@ impl VertexClient {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        conversation.push(Content { role: "user".to_string(), parts });
+        final_request.push_contents([Content { role: "user".to_string(), parts }]);
 
         // Step 4: Send back with function responses to get final answer
-        let final_request = GenerateContentRequest {
-            contents: conversation,
-            generation_config: request.generation_config.clone(),
-            safety_settings: request.safety_settings.clone(),
-            tools: request.tools.clone(),
-            system_instruction: request.system_instruction.clone(),
-            cached_content: request.cached_content.clone(),
-            tool_config: request.tool_config.clone(),
-            metadata: request.metadata.clone(),
-        };
-
         self.generate_content(model, &final_request).await
     }
 

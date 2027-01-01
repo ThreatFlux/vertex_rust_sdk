@@ -1,10 +1,13 @@
 //! Server-Sent Events (SSE) streaming support
 
-use crate::error::{Result, VertexError};
+use crate::api::sse;
+use crate::error::{ApiError, Result, VertexError};
 use crate::models::{GenerateContentSegment, StreamingResponse};
 use crate::streaming_support::SsePayloadParser;
+use futures_util::future;
 use futures_util::stream::{Stream, StreamExt};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -38,7 +41,8 @@ impl SseParser {
         Self::parse_response(text)
     }
 
-    fn parse_response<T: DeserializeOwned>(text: &str) -> Result<Option<T>> {
+    /// The `data` lines of an event, joined.
+    fn data(text: &str) -> String {
         let mut data_payload = String::new();
 
         // Process each line in the chunk and gather data payload
@@ -64,7 +68,11 @@ impl SseParser {
                 data_payload.push_str(data);
             }
         }
+        data_payload
+    }
 
+    fn parse_response<T: DeserializeOwned>(text: &str) -> Result<Option<T>> {
+        let data_payload = Self::data(text);
         if data_payload.is_empty() {
             return Ok(None);
         }
@@ -78,12 +86,36 @@ impl SseParser {
         match serde_json::from_str::<T>(&data_payload) {
             Ok(response) => Ok(Some(response)),
             Err(e) => {
-                // Log the problematic data for debugging
-                log::warn!("Failed to parse SSE data: {data_payload} - Error: {e}");
+                if let Ok(error) = serde_json::from_str::<ApiError>(&data_payload) {
+                    return Err(error.into());
+                }
+                // The payload can hold private model output, and the error can quote it.
+                log::warn!(
+                    "Failed to parse {} bytes of SSE data: {:?} error in column {}",
+                    data_payload.len(),
+                    e.classify(),
+                    e.column()
+                );
                 Err(VertexError::streaming(format!("Failed to parse streaming response: {e}")))
             }
         }
     }
+}
+
+/// The events of a reply as JSON, up to the `[DONE]` marker.
+///
+/// An event that is not JSON is an error of its own and does not end the stream.
+pub(crate) fn json_events<B: AsRef<[u8]> + Send + 'static>(
+    chunks: impl Stream<Item = reqwest::Result<B>> + Send + 'static,
+) -> Pin<Box<dyn Stream<Item = Result<Value>> + Send>> {
+    let events = sse::decode(chunks)
+        .take_while(|event| future::ready(!matches!(event, Ok(data) if data.trim() == "[DONE]")))
+        .filter(|event| future::ready(!matches!(event, Ok(data) if data.trim().is_empty())))
+        .map(|event| {
+            let data = event.map_err(|error| VertexError::streaming(error.to_string()))?;
+            Ok(serde_json::from_str(&data)?)
+        });
+    Box::pin(events)
 }
 
 pub(crate) struct SegmentSseParser;
@@ -214,12 +246,10 @@ pub fn create_mock_stream(
                         role: "model".to_string(),
                         parts: vec![crate::types::Part::Text { text: c.to_string() }],
                     },
-                    finish_reason: None,
-                    safety_ratings: vec![],
                     index: Some(0),
+                    ..Default::default()
                 }],
-                usage_metadata: None,
-                grounding_metadata: None,
+                ..Default::default()
             })
         })
         .collect();
@@ -243,6 +273,14 @@ mod tests {
 
         let response = result.unwrap();
         assert_eq!(response.text(), Some("Hello".to_string()));
+    }
+
+    #[test]
+    fn an_error_in_the_stream_keeps_its_message() {
+        let chunk = r#"data: {"error":{"code":503,"message":"The model is overloaded.","status":"UNAVAILABLE"}}"#;
+        let error = SseParser::new().parse_chunk(chunk).unwrap_err();
+        assert!(matches!(&error, VertexError::Api { code, .. } if code == "UNAVAILABLE"));
+        assert!(error.to_string().contains("The model is overloaded."));
     }
 
     #[test]
@@ -427,7 +465,7 @@ data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Hello"}]},"ind
             candidates_token_count: Some(5),
             total_token_count: 15,
             traffic_type: Some("ON_DEMAND".to_string()),
-            modality_token_count: None,
+            ..Default::default()
         };
 
         let chunk = ChatStreamChunk {

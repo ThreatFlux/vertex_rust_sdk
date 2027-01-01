@@ -111,8 +111,7 @@ mod tests {
             prompt_token_count: prompt_tokens,
             candidates_token_count: Some(prompt_tokens + 5),
             total_token_count: prompt_tokens + 5,
-            traffic_type: None,
-            modality_token_count: None,
+            ..Default::default()
         }
     }
 
@@ -120,12 +119,10 @@ mod tests {
         GenerateContentResponse {
             candidates: vec![Candidate {
                 content: Content { role: "model".to_string(), parts },
-                finish_reason: None,
-                safety_ratings: vec![],
-                index: None,
+                ..Default::default()
             }],
             usage_metadata: Some(usage),
-            grounding_metadata: None,
+            ..Default::default()
         }
     }
 
@@ -139,7 +136,7 @@ mod tests {
                 ..GenerationConfig::default()
             },
             tool: build_tool(),
-            model: "gemini-2.0-flash-001".to_string(),
+            model: "gemini-3.8-flash".to_string(),
             prompt: "prompt".to_string(),
         }
     }

@@ -1,8 +1,8 @@
 mod all;
 mod auth;
 mod check;
+mod default_model;
 mod function_call;
-mod gemini2_flash;
 mod generate;
 mod locations;
 mod models;
@@ -25,7 +25,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Commands::ListModels { gemini_only, detailed } => models::list(gemini_only, detailed).await,
         Commands::GetModel { model } => models::get(model).await,
         Commands::ListLocations => locations::list().await,
-        Commands::TestGemini2Flash { prompt } => gemini2_flash::run(prompt).await,
+        Commands::TestDefaultModel { prompt } => default_model::run(prompt).await,
         Commands::Check => check::run(),
     }
 }

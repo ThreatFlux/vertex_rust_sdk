@@ -54,6 +54,7 @@ impl ChatService for VertexChatService {
 
 #[cfg(test)]
 #[derive(Clone)]
+#[allow(clippy::large_enum_variant, reason = "Tests only hold a few of these")]
 pub enum MockChunk {
     Ok(ChatStreamChunk),
     Err(String),
@@ -101,19 +102,7 @@ mod tests {
         })]);
 
         let mut stream = service
-            .stream_chat(
-                "m",
-                GenerateContentRequest {
-                    contents: vec![],
-                    system_instruction: None,
-                    generation_config: None,
-                    safety_settings: None,
-                    tools: None,
-                    tool_config: None,
-                    cached_content: None,
-                    metadata: None,
-                },
-            )
+            .stream_chat("m", GenerateContentRequest::default())
             .await
             .expect("stream builds");
 
@@ -125,19 +114,7 @@ mod tests {
     async fn mock_service_surfaces_errors() {
         let service = MockChatService::new(vec![MockChunk::Err("boom".to_string())]);
         let mut stream = service
-            .stream_chat(
-                "m",
-                GenerateContentRequest {
-                    contents: vec![],
-                    system_instruction: None,
-                    generation_config: None,
-                    safety_settings: None,
-                    tools: None,
-                    tool_config: None,
-                    cached_content: None,
-                    metadata: None,
-                },
-            )
+            .stream_chat("m", GenerateContentRequest::default())
             .await
             .expect("stream builds");
 

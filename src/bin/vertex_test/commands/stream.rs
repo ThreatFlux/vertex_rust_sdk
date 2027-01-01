@@ -97,7 +97,7 @@ async fn run_claude_stream(
                 }
             }
             Ok(StreamEvent::ContentBlockStart { content_block, .. }) => {
-                if let ContentBlock::Text { citations, .. } = &content_block {
+                if let ContentBlock::Text { citations, .. } = content_block.typed().as_ref() {
                     if !citations.is_empty() {
                         stream_citations.extend(citations.clone());
                     }
@@ -105,6 +105,7 @@ async fn run_claude_stream(
                 display_non_text_block(&content_block);
             }
             Ok(StreamEvent::ContentBlockDelta { delta, .. }) => {
+                stream_citations.extend(delta.citation);
                 if let Some(text) = delta.text {
                     print_stream_delta(&text)?;
                 }

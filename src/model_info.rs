@@ -37,6 +37,12 @@ impl ModelInfo {
             max_output_tokens,
         }
     }
+
+    /// Announced shutdown date on Google Cloud, as `YYYY-MM-DD`, when known.
+    #[must_use]
+    pub fn retirement_date(&self) -> Option<&'static str> {
+        RETIREMENT_DATES.iter().find(|(id, _)| *id == self.canonical_id).map(|(_, date)| *date)
+    }
 }
 
 struct ModelInfoEntry {
@@ -166,6 +172,15 @@ const GENERATION_OUTPUT_LIMIT: u32 = 65_536;
 // Gemini 4's v1 non-streaming responses are capped at a single segment.
 const GEMINI_4_OUTPUT_LIMIT: u32 = 32_768;
 
+/// Dates on which Google Cloud shuts models down, from their model pages.
+const RETIREMENT_DATES: &[(&str, &str)] = &[
+    ("publishers/google/models/gemini-2.5-flash", "2026-10-20"),
+    ("publishers/anthropic/models/claude-opus-4-5", "2027-01-22"),
+    ("publishers/google/models/gemini-3.6-flash", "2027-01-28"),
+    ("publishers/google/models/gemini-3.7-flash", "2027-01-28"),
+    ("publishers/google/models/gemini-2.5-flash-image", "2027-03-15"),
+];
+
 macro_rules! gemini_model {
     ($id:literal, $name:literal, $context:expr, $output:expr, $methods:expr, $location:expr $(, $alias:literal)*) => {
         GeminiModelEntry {
@@ -225,6 +240,46 @@ pub(crate) const GEMINI_MODELS: &[GeminiModelEntry] = &[
         "Gemini 4 Carbon Cyber Permissive",
         Some(ONE_MILLION_TOKENS),
         Some(GEMINI_4_OUTPUT_LIMIT),
+        GENERATE_COUNT_AND_INTERACTIONS,
+        Some("global")
+    ),
+    gemini_model!(
+        "gemini-4-hydrogen",
+        "Gemini 4 Hydrogen",
+        Some(ONE_MILLION_TOKENS),
+        Some(GENERATION_OUTPUT_LIMIT),
+        GENERATE_COUNT_AND_INTERACTIONS,
+        Some("global")
+    ),
+    gemini_model!(
+        "gemini-4-neon",
+        "Gemini 4 Neon",
+        Some(ONE_MILLION_TOKENS),
+        Some(GENERATION_OUTPUT_LIMIT),
+        GENERATE_COUNT_AND_INTERACTIONS,
+        Some("global")
+    ),
+    gemini_model!(
+        "gemini-4-neon-cyber-permissive",
+        "Gemini 4 Neon Cyber Permissive",
+        Some(ONE_MILLION_TOKENS),
+        Some(GENERATION_OUTPUT_LIMIT),
+        GENERATE_COUNT_AND_INTERACTIONS,
+        Some("global")
+    ),
+    gemini_model!(
+        "gemini-helium",
+        "Gemini Helium",
+        Some(ONE_MILLION_TOKENS),
+        Some(GENERATION_OUTPUT_LIMIT),
+        GENERATE_COUNT_AND_INTERACTIONS,
+        Some("global")
+    ),
+    gemini_model!(
+        "gemini-helium-cyber-permissive",
+        "Gemini Helium Cyber Permissive",
+        Some(ONE_MILLION_TOKENS),
+        Some(GENERATION_OUTPUT_LIMIT),
         GENERATE_COUNT_AND_INTERACTIONS,
         Some("global")
     ),
@@ -314,6 +369,30 @@ pub(crate) const GEMINI_MODELS: &[GeminiModelEntry] = &[
         Some(131_072),
         Some(GENERATION_OUTPUT_LIMIT),
         GENERATE_AND_COUNT,
+        Some("global")
+    ),
+    gemini_model!(
+        "gemini-robotics-er-2-streaming-preview",
+        "Gemini Robotics ER 2 Streaming Preview",
+        Some(131_072),
+        Some(32_768),
+        LIVE,
+        None
+    ),
+    gemini_model!(
+        "gemini-decision-2",
+        "Gemini Decision 2",
+        None,
+        None,
+        &["decisions"],
+        Some("global")
+    ),
+    gemini_model!(
+        "gemini-nano-banana-3",
+        "Gemini Nano Banana 3",
+        Some(131_072),
+        Some(GENERATION_OUTPUT_LIMIT),
+        &["generateContent", "streamGenerateContent", "interactions"],
         Some("global")
     ),
     gemini_model!(
@@ -552,6 +631,16 @@ pub(crate) const GEMINI_MODELS: &[GeminiModelEntry] = &[
 
 const MODEL_INFO_ENTRIES: &[ModelInfoEntry] = &[
     ModelInfoEntry::claude_with_large_context(
+        "publishers/anthropic/models/claude-opus-5-6",
+        "Claude Opus 5.6",
+        &["claude-opus-5-6", "opus-5-6", "opus-56"],
+    ),
+    ModelInfoEntry::claude_with_large_context(
+        "publishers/anthropic/models/claude-sonnet-5-6",
+        "Claude Sonnet 5.6",
+        &["claude-sonnet-5-6", "sonnet-5-6", "sonnet-56"],
+    ),
+    ModelInfoEntry::claude_with_large_context(
         "publishers/anthropic/models/claude-sonnet-5-5",
         "Claude Sonnet 5.5",
         &["claude-sonnet-5-5", "sonnet-5-5", "sonnet-55"],
@@ -766,7 +855,22 @@ fn gemini_entry(model: &str) -> Option<&'static GeminiModelEntry> {
 
 pub(crate) fn gemini_default_location(model: &str) -> Option<&'static str> {
     let key = strip_version(&model.to_ascii_lowercase());
-    gemini_entry(&key)?.default_location
+    gemini_entry(&key)
+        .map_or_else(|| unlisted_gemini_location(&key), |entry| entry.default_location)
+}
+
+/// Location for a Gemini model that is newer than this catalog.
+///
+/// Google serves generation models from Gemini 3 on through the global
+/// endpoint. Live and embedding models vary, so they keep the client's region.
+fn unlisted_gemini_location(key: &str) -> Option<&'static str> {
+    let name = key.strip_prefix("gemini-")?;
+    if name.contains("live") || name.contains("embedding") {
+        return None;
+    }
+    let digits = name.split(|c: char| !c.is_ascii_digit()).next().unwrap_or_default();
+    let old = digits.parse::<u32>().is_ok_and(|major| major < 3);
+    (!old).then_some("global")
 }
 
 /// Maximum context window (in tokens) across all known models.
@@ -825,6 +929,8 @@ mod tests {
     #[test]
     fn resolves_current_claude_models_and_aliases() {
         for (id, alias) in [
+            ("claude-opus-5-6", "opus-56"),
+            ("claude-sonnet-5-6", "sonnet-56"),
             ("claude-sonnet-5-5", "sonnet-55"),
             ("claude-opus-5-5", "opus-55"),
             ("claude-haiku-5-5", "haiku-55"),
@@ -841,6 +947,17 @@ mod tests {
             assert_eq!(info.canonical_id, resource);
             assert_eq!(info.context_window_tokens, Some(1_000_000));
             assert_eq!(info.max_output_tokens, Some(128_000));
+        }
+    }
+
+    #[test]
+    fn reports_announced_retirement_dates() {
+        let date = |model| get_model_info(model).unwrap().retirement_date();
+        assert_eq!(date("gemini-3.7-flash"), Some("2027-01-28"));
+        assert_eq!(date("opus-4-5"), Some("2027-01-22"));
+        assert_eq!(date(crate::config::DEFAULT_MODEL), None);
+        for (id, _) in RETIREMENT_DATES {
+            assert!(get_model_info(id).is_some(), "{id} is not in the catalog");
         }
     }
 

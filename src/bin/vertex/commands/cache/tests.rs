@@ -26,10 +26,7 @@ async fn build_cached_content_handles_text_and_file() {
 }
 
 #[test]
-fn formatting_helpers_truncate_and_format() {
-    assert_eq!(formatting::preview_text("short", 10), "short");
-    assert_eq!(formatting::preview_text("truncate-me", 4), "trun...");
-
+fn formatting_helpers_format_ttl() {
     let (seconds, hours) = formatting::format_remaining_ttl(7200);
     assert_eq!(seconds, "7200");
     assert_eq!(hours, "2.00");
@@ -43,7 +40,9 @@ async fn cache_ops_flow_uses_mock_server() {
     reset_env();
     set_common_env(&server.url());
 
-    let cache_base = "/v1/projects/test-project/locations/us-central1/cachedContents";
+    let cache_name = "projects/test-project/locations/global/cachedContents/demo-cache";
+    let model = "projects/test-project/locations/global/publishers/google/models/gemini-3.8-flash";
+    let cache_base = "/v1/projects/test-project/locations/global/cachedContents";
 
     let list_mock = server
         .mock("GET", cache_base)
@@ -55,14 +54,10 @@ async fn cache_ops_flow_uses_mock_server() {
         .with_body(
             json!({
                 "cachedContents": [{
-                    "name": format!("{cache_base}/demo-cache"),
+                    "name": cache_name,
+                "model": model,
                     "displayName": "Demo",
-                    "ttl": "120s",
-                    "expireTime": "2099-01-01T00:00:00Z",
-                    "contents": [{
-                        "role": "user",
-                        "parts": [{"text": "cached"}]
-                    }]
+                    "expireTime": "2099-01-01T00:00:00Z"
                 }]
             })
             .to_string(),
@@ -72,20 +67,22 @@ async fn cache_ops_flow_uses_mock_server() {
     let create_mock = server
         .mock("POST", cache_base)
         .match_header("authorization", "Bearer test-token")
+        .match_body(Matcher::Json(json!({
+            "model": model,
+            "displayName": "Demo",
+            "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+            "ttl": "120s"
+        })))
         .expect(1)
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(
             json!({
-                "name": format!("{cache_base}/demo-cache"),
+                "name": cache_name,
+                "model": model,
                 "displayName": "Demo",
-                "ttl": "120s",
                 "expireTime": "2099-01-01T00:00:00Z",
-                "createTime": "2099-01-01T00:00:00Z",
-                "contents": [{
-                    "role": "user",
-                    "parts": [{"text": "hello"}]
-                }]
+                "createTime": "2099-01-01T00:00:00Z"
             })
             .to_string(),
         )
@@ -100,15 +97,10 @@ async fn cache_ops_flow_uses_mock_server() {
         .with_header("content-type", "application/json")
         .with_body(
             json!({
-                "name": cache_path,
+                "name": cache_name,
                 "displayName": "Demo",
-                "ttl": "120s",
                 "expireTime": "2099-01-02T00:00:00Z",
                 "updateTime": "2099-01-02T00:00:00Z",
-                "contents": [{
-                    "role": "user",
-                    "parts": [{"text": "hello"}]
-                }],
                 "usageMetadata": {
                     "totalTokenCount": 4
                 }
@@ -119,21 +111,17 @@ async fn cache_ops_flow_uses_mock_server() {
 
     let update_mock = server
         .mock("PATCH", cache_path.as_str())
-        .match_query(Matcher::Any)
+        .match_query(Matcher::UrlEncoded("updateMask".into(), "ttl".into()))
+        .match_body(Matcher::Json(json!({"ttl": "300s"})))
         .match_header("authorization", "Bearer test-token")
         .expect(1)
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(
             json!({
-                "name": cache_path,
+                "name": cache_name,
                 "displayName": "Demo",
-                "ttl": "300s",
-                "expireTime": "2099-01-03T00:00:00Z",
-                "contents": [{
-                    "role": "user",
-                    "parts": [{"text": "hello"}]
-                }]
+                "expireTime": "2099-01-03T00:00:00Z"
             })
             .to_string(),
         )
@@ -151,23 +139,24 @@ async fn cache_ops_flow_uses_mock_server() {
 
     let build = input::build_cached_content(Some("hello"), None, Some("Demo"), 120, None).unwrap();
     render::print_create_intro(&build);
-    let created = ops::create(&context, build.cached_content.clone()).await.unwrap();
+    let created =
+        ops::create(&context, build.cached_content.with_model("gemini-3.8-flash")).await.unwrap();
     render::print_create_success(&created);
 
     render::print_list_intro();
-    let list = ops::list(&context, Some(5)).await.unwrap();
+    let list = ops::list(&context, None, Some(5)).await.unwrap();
     render::print_list(&list);
 
     render::print_get_intro("demo-cache");
-    let fetched = ops::get(&context, "demo-cache").await.unwrap();
+    let fetched = ops::get(&context, cache_name).await.unwrap();
     render::print_cache_details(&fetched);
 
     render::print_update_intro("demo-cache", 300);
-    let updated = ops::update_ttl(&context, "demo-cache", 300).await.unwrap();
+    let updated = ops::update_ttl(&context, cache_name, 300).await.unwrap();
     render::print_update_success(&updated);
 
     render::print_delete_intro("demo-cache");
-    ops::delete(&context, "demo-cache").await.unwrap();
+    ops::delete(&context, cache_name).await.unwrap();
     render::print_delete_success();
 
     create_mock.assert();

@@ -3,17 +3,19 @@
 #
 # Build a fully static musl CLI and tini, then ship only those executables,
 # CA certificates and nonroot account data in distroless/static. No glibc,
-# zlib, GCC shared runtime, shell or package manager is shipped. Keep all
-# Cargo features: native TLS uses statically vendored OpenSSL; rustls remains
-# available too. Runtime trust roots are explicit for both TLS backends.
+# zlib, GCC shared runtime, shell or package manager is shipped: the CLI does
+# not need them, and leaving them out keeps their vulnerabilities out of the
+# image. Keep all Cargo features: native TLS uses statically vendored OpenSSL;
+# rustls remains available too. Runtime trust roots are explicit for both TLS
+# backends.
 # Repo-specific values are build ARGs; .github/workflows/docker.yml supplies
 # them from repository variables.
 #
 # Base images are pinned by digest for reproducibility (Scorecard
 # Pinned-Dependencies). Refresh with:
 #   docker buildx imagetools inspect <image> | awk '/^Digest:/{print $2}'
-# Dependabot refreshes the Rust builder; refresh the runtime digest with the
-# command above when it is updated.
+# Dependabot proposes base image updates; use the command above for any that it
+# misses.
 
 # Refresh trust data and its package provenance together. Distroless currently
 # has fixed CA data but stale package metadata; never globally dismiss the
@@ -27,7 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     rm -rf /var/lib/apt/lists/*
 
 # Verified Rust 1.101.0 on Alpine 3.24 (musl); multi-arch index digest
-FROM rust:1.101.0-alpine3.24@sha256:2f9eeb0e956710d5c1b119d41ce874662fbfa2e53cf9dd05b8e78584c16ab013 AS rust-base
+FROM rust:1.101.0-alpine3.24@sha256:35e1d77c3d3b5ba76e45a220f399bb331f6fdec5542b902bbbf76f4cd5c925ac AS rust-base
 
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 
@@ -78,7 +80,8 @@ COPY --chown=builder:builder . .
 FROM builder-source AS builder
 
 # An explicit target keeps host proc macros separate from target static flags.
-# Disable Rust's older bundled musl CRT: link the maintained Alpine libc.a.
+# Disable Rust's older bundled musl CRT: link the maintained Alpine libc.a. An
+# image scanner cannot see an outdated libc inside a static executable.
 # Keep only Rust's LLVM unwinder in a separate search path (never bundled libc).
 # Prove the selected archive from the link map and reject dynamic dependencies.
 RUN rustc --version --verbose && cargo --version && \

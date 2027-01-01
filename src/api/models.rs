@@ -1,13 +1,19 @@
 //! Models API - List and get details about available models
 
-use crate::client::VertexClient;
+use crate::client::{check_path_segment, with_page_query, VertexClient};
 use crate::error::{ApiError, Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
 use crate::model_info::GEMINI_MODELS;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// Model information
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Vertex reports the name, version, launch stage, and actions of a publisher
+/// model. It does not report display names, generation methods, or token limits,
+/// so these are only set for models from
+/// [`ModelsApi::get_gemini_models`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Model {
     /// Model name (e.g., "publishers/google/models/gemini-2.5-flash")
     pub name: String,
@@ -58,6 +64,31 @@ pub struct Model {
     #[serde(rename = "topK")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top_k: Option<i32>,
+
+    /// Version ID of the publisher model
+    #[serde(rename = "versionId")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_id: Option<String>,
+
+    /// Launch stage, such as `GA` or `PUBLIC_PREVIEW`
+    #[serde(rename = "launchStage")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_stage: Option<String>,
+
+    /// State of the version, such as `VERSION_STATE_STABLE`
+    #[serde(rename = "versionState")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_state: Option<String>,
+
+    /// Whether the model is proprietary or open source
+    #[serde(rename = "openSourceCategory")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_source_category: Option<String>,
+
+    /// What you can do with the model in Model Garden, such as `deploy`
+    #[serde(rename = "supportedActions")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supported_actions: Option<serde_json::Value>,
 }
 
 /// Temperature range for a model
@@ -156,21 +187,9 @@ impl<'a> ModelsApi<'a> {
         page_size: Option<i32>,
         page_token: Option<String>,
     ) -> Result<ListModelsResponse> {
-        let mut url = self.client.build_url(&format!("/v1beta1/publishers/{publisher}/models"));
-
-        // Add query parameters
-        let mut params = Vec::new();
-        if let Some(size) = page_size {
-            params.push(format!("pageSize={size}"));
-        }
-        if let Some(token) = page_token {
-            params.push(format!("pageToken={token}"));
-        }
-
-        if !params.is_empty() {
-            url.push('?');
-            url.push_str(&params.join("&"));
-        }
+        check_path_segment(publisher, "publisher")?;
+        let url = self.client.build_url(&format!("/v1beta1/publishers/{publisher}/models"));
+        let url = with_page_query(&url, page_size, page_token.as_deref())?;
 
         let response = self.client.make_authenticated_get_request(&url).await?;
 
@@ -228,21 +247,8 @@ impl<'a> ModelsApi<'a> {
         page_token: Option<String>,
     ) -> Result<ListLocationsResponse> {
         let project_id = self.client.project_id();
-        let mut url = self.client.build_url(&format!("/v1/projects/{project_id}/locations"));
-
-        // Add query parameters
-        let mut params = Vec::new();
-        if let Some(size) = page_size {
-            params.push(format!("pageSize={size}"));
-        }
-        if let Some(token) = page_token {
-            params.push(format!("pageToken={token}"));
-        }
-
-        if !params.is_empty() {
-            url.push('?');
-            url.push_str(&params.join("&"));
-        }
+        let url = self.client.build_url(&format!("/v1/projects/{project_id}/locations"));
+        let url = with_page_query(&url, page_size, page_token.as_deref())?;
 
         let response = self.client.make_authenticated_get_request(&url).await?;
 
@@ -256,25 +262,37 @@ impl<'a> ModelsApi<'a> {
         }
     }
 
-    /// Get models that support specific features
+    /// List the Google models that support all of the given methods
+    ///
+    /// Reads every page of the list. Vertex does not report the methods of a
+    /// model, so this uses [`Model::supports_method`].
     ///
     /// # Errors
     ///
-    /// Returns an error if fetching the base model list fails.
+    /// Returns an error if fetching a page of the model list fails, or if the
+    /// service sends a page token twice, since the list would never end.
     pub async fn get_models_with_features(&self, features: &[&str]) -> Result<Vec<Model>> {
-        let response = self.list_models(None, None).await?;
-
-        let filtered_models = response
-            .models
-            .into_iter()
-            .filter(|model| {
-                features.iter().all(|feature| {
-                    model.supported_generation_methods.iter().any(|method| method == *feature)
-                })
-            })
-            .collect();
-
-        Ok(filtered_models)
+        let mut models = Vec::new();
+        let mut page_token: Option<String> = None;
+        let mut seen = HashSet::new();
+        loop {
+            let page = self.list_models(None, page_token.clone()).await?;
+            models.extend(
+                page.models
+                    .into_iter()
+                    .filter(|model| features.iter().all(|method| model.supports_method(method))),
+            );
+            let Some(next) = page.next_page_token.filter(|token| !token.is_empty()) else {
+                return Ok(models);
+            };
+            if !seen.insert(next.clone()) {
+                return Err(VertexError::api(
+                    "PAGINATION",
+                    "The model list repeats a page token, so it has no end",
+                ));
+            }
+            page_token = Some(next);
+        }
     }
 
     /// Return the built-in Gemini catalog and its supported SDK methods.
@@ -294,7 +312,6 @@ impl<'a> ModelsApi<'a> {
             .map(|entry| Model {
                 name: entry.info.canonical_id.to_string(),
                 display_name: Some(entry.info.display_name.to_string()),
-                description: None,
                 version: Some(entry.id.to_string()),
                 supported_generation_methods: entry
                     .methods
@@ -306,10 +323,7 @@ impl<'a> ModelsApi<'a> {
                     .context_window_tokens
                     .and_then(|limit| i64::try_from(limit).ok()),
                 output_token_limit: entry.info.max_output_tokens.map(i64::from),
-                supported_languages: None,
-                temperature: None,
-                top_p: None,
-                top_k: None,
+                ..Model::default()
             })
             .collect())
     }
@@ -362,9 +376,16 @@ impl Model {
     }
 
     /// Check if the model supports a specific generation method
+    ///
+    /// Uses the methods that the service reported, or else the SDK's built-in
+    /// catalog. Returns false for a model that is in neither.
     #[must_use]
     pub fn supports_method(&self, method: &str) -> bool {
-        self.supported_generation_methods.iter().any(|value| value == method)
+        if !self.supported_generation_methods.is_empty() {
+            return self.supported_generation_methods.iter().any(|value| value == method);
+        }
+        let id = self.short_name().split('@').next().unwrap_or_default();
+        GEMINI_MODELS.iter().any(|entry| entry.id == id && entry.methods.contains(&method))
     }
 
     /// Check if this is a Gemini model
@@ -411,7 +432,7 @@ mod tests {
     use super::*;
     use crate::{auth::AuthProvider, client::VertexClient, config::Config};
     use async_trait::async_trait;
-    use mockito::{Matcher, Server};
+    use mockito::{Matcher, Mock, Server, ServerGuard};
 
     #[test]
     fn list_models_response_accepts_models_alias() {
@@ -440,14 +461,8 @@ mod tests {
             name: "publishers/google/models/gemini-2.5-flash".to_string(),
             display_name: Some("Gemini 2.5 Flash".to_string()),
             description: Some("Test model".to_string()),
-            version: None,
             supported_generation_methods: vec!["generateContent".to_string()],
-            input_token_limit: None,
-            output_token_limit: None,
-            supported_languages: None,
-            temperature: None,
-            top_p: None,
-            top_k: None,
+            ..Default::default()
         };
 
         assert_eq!(model.short_name(), "gemini-2.5-flash");
@@ -459,14 +474,8 @@ mod tests {
             name: "publishers/google/models/gemini-2.5-flash".to_string(),
             display_name: Some("Gemini 2.0 Flash".to_string()),
             description: Some("Test model".to_string()),
-            version: None,
             supported_generation_methods: vec!["generateContent".to_string()],
-            input_token_limit: None,
-            output_token_limit: None,
-            supported_languages: None,
-            temperature: None,
-            top_p: None,
-            top_k: None,
+            ..Default::default()
         };
 
         assert_eq!(model.family(), Some("gemini-2.5-flash".to_string()));
@@ -478,17 +487,11 @@ mod tests {
             name: "test-model".to_string(),
             display_name: Some("Test Model".to_string()),
             description: Some("Test model".to_string()),
-            version: None,
             supported_generation_methods: vec![
                 "generateContent".to_string(),
                 "streamGenerateContent".to_string(),
             ],
-            input_token_limit: None,
-            output_token_limit: None,
-            supported_languages: None,
-            temperature: None,
-            top_p: None,
-            top_k: None,
+            ..Default::default()
         };
 
         assert!(model.supports_method("generateContent"));
@@ -540,6 +543,104 @@ mod tests {
         assert!(!omni.supports_method("generateContent"));
         assert!(find_model("gemini-3.8-live").supports_method("BidiGenerateContent"));
         assert!(find_model("gemini-embedding-2").supports_method("embedContent"));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::significant_drop_tightening)]
+    async fn features_come_from_the_catalog_for_every_page() {
+        let mut server = Server::new_async().await;
+        let path = "/v1beta1/publishers/google/models";
+        let first = server
+            .mock("GET", path)
+            .match_query(Matcher::Missing)
+            .with_body(
+                r#"{"publisherModels": [
+                    {"name": "publishers/google/models/gemini-3.8-flash", "versionId": "default",
+                        "openSourceCategory": "PROPRIETARY", "launchStage": "GA",
+                        "supportedActions": {"openGenerationAiStudio": {}}},
+                    {"name": "publishers/google/models/imagetext"}
+                ], "nextPageToken": "a+b="}"#,
+            )
+            .create_async()
+            .await;
+        let second = server
+            .mock("GET", path)
+            .match_query(Matcher::Exact("pageToken=a%2Bb%3D".into()))
+            .with_body(
+                r#"{"publisherModels": [
+                    {"name": "publishers/google/models/gemini-embedding-2"},
+                    {"name": "publishers/google/models/gemini-4-neon"}
+                ]}"#,
+            )
+            .create_async()
+            .await;
+        let client = client_for_server(&server).await;
+        let models = client.models().get_models_with_features(&["generateContent"]).await.unwrap();
+        let names: Vec<_> = models.iter().map(Model::short_name).collect();
+        assert_eq!(names, ["gemini-3.8-flash", "gemini-4-neon"]);
+        assert_eq!(models[0].launch_stage.as_deref(), Some("GA"));
+        assert_eq!(models[0].version_id.as_deref(), Some("default"));
+        assert!(models[0].supported_actions.is_some());
+        first.assert_async().await;
+        second.assert_async().await;
+    }
+
+    /// Mock the pages of the model list: the token that asks for each, and its reply.
+    async fn list_pages(server: &mut ServerGuard, pages: &[(&str, &str)]) -> Vec<Mock> {
+        let mut mocks = Vec::new();
+        for (token, reply) in pages {
+            let query = if token.is_empty() {
+                Matcher::Missing
+            } else {
+                Matcher::Exact(format!("pageToken={token}"))
+            };
+            let mock = server
+                .mock("GET", "/v1beta1/publishers/google/models")
+                .match_query(query)
+                .with_body(reply)
+                .expect(1)
+                .create_async()
+                .await;
+            mocks.push(mock);
+        }
+        mocks
+    }
+
+    #[tokio::test]
+    #[allow(clippy::significant_drop_tightening)]
+    async fn a_repeated_page_token_is_an_error() {
+        let to_a = r#"{"publisherModels": [{"name": "gemini-3.8-flash"}], "nextPageToken": "A"}"#;
+        let to_b = r#"{"publisherModels": [{"name": "gemini-4-neon"}], "nextPageToken": "B"}"#;
+        // The tokens arrive as A, A and as A, B, A.
+        for pages in [vec![("", to_a), ("A", to_a)], vec![("", to_a), ("A", to_b), ("B", to_a)]] {
+            let mut server = Server::new_async().await;
+            let mocks = list_pages(&mut server, &pages).await;
+            let client = client_for_server(&server).await;
+            let error = client.models().get_models_with_features(&[]).await.unwrap_err();
+            assert!(error.to_string().contains("repeats a page token"), "{error}");
+            for mock in mocks {
+                mock.assert_async().await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[allow(clippy::significant_drop_tightening)]
+    async fn an_empty_page_does_not_end_the_list() {
+        let mut server = Server::new_async().await;
+        let last = r#"{"publisherModels": [{"name": "gemini-3.8-flash"}], "nextPageToken": ""}"#;
+        let pages = [
+            ("", r#"{"publisherModels": [], "nextPageToken": "A"}"#),
+            ("A", r#"{"nextPageToken": "B"}"#),
+            ("B", last),
+        ];
+        let mocks = list_pages(&mut server, &pages).await;
+        let client = client_for_server(&server).await;
+        let models = client.models().get_models_with_features(&[]).await.unwrap();
+        assert_eq!(models.len(), 1);
+        for mock in mocks {
+            mock.assert_async().await;
+        }
     }
 
     #[tokio::test]

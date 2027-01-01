@@ -15,7 +15,7 @@ pub struct EmbeddingInstance {
     /// The text content to embed.
     pub content: String,
     /// Optional task type that describes the intended downstream use.
-    #[serde(rename = "taskType", skip_serializing_if = "Option::is_none")]
+    #[serde(alias = "taskType", skip_serializing_if = "Option::is_none")]
     pub task_type: Option<EmbeddingTaskType>,
     /// Optional title for the document (only meaningful for retrieval tasks).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -25,6 +25,7 @@ pub struct EmbeddingInstance {
 /// Task types recognised by the Vertex embeddings API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[non_exhaustive]
 pub enum EmbeddingTaskType {
     RetrievalQuery,
     RetrievalDocument,
@@ -33,6 +34,8 @@ pub enum EmbeddingTaskType {
     Clustering,
     QuestionAnswering,
     FactVerification,
+    /// A question in plain language that code answers.
+    CodeRetrievalQuery,
 }
 
 /// Optional parameters for the embeddings predict call.
@@ -313,21 +316,13 @@ impl VertexClient {
         let url = self.build_url_for_endpoint(&context.endpoint, &path);
 
         let response = self.make_authenticated_request(&url, request).await?;
+        let status = response.status();
         let response_text = response.text().await?;
-
-        serde_json::from_str::<EmbeddingResponse>(&response_text).map_or_else(
-            |_| {
-                serde_json::from_str::<crate::error::ApiError>(&response_text).map_or_else(
-                    |_| {
-                        Err(VertexError::generic(format!(
-                            "Failed to parse embedding response: {response_text}"
-                        )))
-                    },
-                    |api_error| Err(VertexError::from(api_error)),
-                )
-            },
-            Ok,
-        )
+        if !status.is_success() {
+            return Err(serde_json::from_str::<crate::error::ApiError>(&response_text)
+                .map_or_else(|_| VertexError::http(status.as_u16(), response_text), Into::into));
+        }
+        Ok(serde_json::from_str(&response_text)?)
     }
 
     /// Embed one multimodal input using Gemini Embedding 2.
@@ -393,6 +388,7 @@ fn embedding_2_text(instance: &EmbeddingInstance) -> String {
         Some(EmbeddingTaskType::Clustering) => "clustering",
         Some(EmbeddingTaskType::QuestionAnswering) => "question answering",
         Some(EmbeddingTaskType::FactVerification) => "fact checking",
+        Some(EmbeddingTaskType::CodeRetrievalQuery) => "code retrieval",
         Some(EmbeddingTaskType::RetrievalDocument) => {
             let title = instance.title.as_deref().unwrap_or("none");
             return format!("title: {title} | text: {content}");
@@ -454,9 +450,15 @@ mod tests {
 
     #[test]
     fn embedding_request_serialization() {
-        let req = EmbeddingRequest::new("test").with_output_dimensionality(128);
+        let req = EmbeddingRequest::new("test")
+            .with_task_type(EmbeddingTaskType::CodeRetrievalQuery)
+            .with_output_dimensionality(128);
         let json = serde_json::to_value(&req).unwrap();
-        assert_eq!(json["instances"][0]["content"], "test");
+        // Vertex ignores `taskType` in a prediction instance.
+        assert_eq!(
+            json["instances"][0],
+            serde_json::json!({"content": "test", "task_type": "CODE_RETRIEVAL_QUERY"})
+        );
         assert_eq!(json["parameters"]["outputDimensionality"], 128);
     }
 

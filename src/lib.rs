@@ -9,6 +9,7 @@
 //! - Gemini content generation and server-sent event streaming
 //! - Function calling, structured output, grounding, and safety types
 //! - Embeddings, token counting, chat helpers, and context caching
+//! - Batch prediction jobs, tuning jobs, and calls to tuned models
 //! - Claude messages and streaming through Vertex publisher endpoints
 //! - Pluggable bearer-token authentication via [`AuthProvider`]
 //!
@@ -40,6 +41,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod batch;
 pub mod builders;
 pub mod cache;
 pub mod chat_core;
@@ -47,13 +49,18 @@ pub mod claude;
 pub mod client;
 pub mod config;
 pub mod error;
+mod float;
+mod int64;
+pub mod jobs;
 pub mod media;
 pub mod model_descriptor;
 pub mod model_info;
 pub mod models;
 pub mod streaming;
 pub mod streaming_support;
+pub mod tuning;
 pub mod types;
+mod unique_fields;
 
 /// Maintained UTC timestamp used by public cache and message models.
 pub use jiff::Timestamp;
@@ -66,23 +73,43 @@ pub use api::embeddings::{
     EmbeddingsApi,
 };
 pub use api::generate::GenerateApi;
+pub use api::interactions::InteractionStream;
 pub use api::live::LiveSession;
 pub use api::models::{ListLocationsResponse, ListModelsResponse, Location, Model, ModelsApi};
+pub use api::publisher_config::{
+    ClaudeFeatureConfig, DataSharingProvider, InferenceEventLoggingConfig, LoggingState,
+    OperationError, PublisherModelConfig, PublisherModelConfigOperation,
+    RequestResponseLoggingConfig,
+};
 pub use auth::{
-    from_env, ApplicationDefaultCredentials, AuthProvider, EnvAuth, ServiceAccountAuth,
+    from_env, ApplicationDefaultCredentials, AuthProvider, CredentialFileAuth, EnvAuth,
+    ServiceAccountAuth,
+};
+pub use batch::{
+    BatchCompletionStats, BatchInputConfig, BatchJobsApi, BatchOutputConfig, BatchOutputInfo,
+    BatchPredictionJob, BigQueryDestination, BigQuerySource, GcsDestination, GcsSource,
+    ListBatchPredictionJobsResponse, MultimodalDatasetDestination, MultimodalDatasetSource,
 };
 pub use builders::{ContentRequestBuilder, FunctionBuilder, TokenCountBuilder};
 pub use cache::{
     CacheApi, CacheUsageMetadata, CachedContent, CachedContentRef, CreateCachedContentRequest,
-    ListCachedContentsResponse, UpdateCachedContentRequest,
+    EncryptionSpec, ListCachedContentsResponse, UpdateCachedContentRequest,
 };
 pub use client::{VertexClient, VertexClientBuilder};
 pub use error::{Result, VertexError};
+pub use jobs::{JobError, JobState, ListJobsRequest};
 pub use media::{classify_inline_data, InlineDataClassification, InlineDataKind};
 pub use model_descriptor::ModelDescriptor;
 pub use model_info::{get_model_info, ModelInfo};
 pub use models::*;
 pub use streaming::{ChatStream, ChatStreamChunk, SseParser};
+pub use tuning::{
+    AdapterSize, DatasetDistribution, DistributionBucket, ListTuningJobsResponse, PreTunedModel,
+    PreferenceOptimizationDataStats, PreferenceOptimizationHyperParameters,
+    PreferenceOptimizationSpec, SupervisedHyperParameters, SupervisedTuningDataStats,
+    SupervisedTuningSpec, TunedModel, TunedModelCheckpoint, TuningDataStats, TuningJob,
+    TuningJobsApi,
+};
 pub use types::*;
 
 pub use crate as threatflux_vertex_rust_sdk;

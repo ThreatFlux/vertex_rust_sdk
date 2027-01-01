@@ -10,6 +10,8 @@ pub enum ThinkingLevelArg {
     Low,
     Medium,
     High,
+    #[value(name = "xhigh")]
+    XHigh,
 }
 
 impl From<ThinkingLevelArg> for ThinkingLevel {
@@ -19,6 +21,7 @@ impl From<ThinkingLevelArg> for ThinkingLevel {
             ThinkingLevelArg::Low => Self::Low,
             ThinkingLevelArg::Medium => Self::Medium,
             ThinkingLevelArg::High => Self::High,
+            ThinkingLevelArg::XHigh => Self::XHigh,
         }
     }
 }
@@ -104,7 +107,7 @@ pub enum Commands {
         #[arg(long)]
         thinking_budget: Option<i32>,
 
-        /// Thinking level for Gemini 3 models (low or high)
+        /// Thinking level for Gemini 3 and later (each model accepts some of the levels)
         #[arg(long, value_enum)]
         thinking_level: Option<ThinkingLevelArg>,
 
@@ -142,7 +145,7 @@ pub enum Commands {
         #[arg(long)]
         thinking_budget: Option<i32>,
 
-        /// Thinking level for Gemini 3 models (low or high)
+        /// Thinking level for Gemini 3 and later (each model accepts some of the levels)
         #[arg(long, value_enum)]
         thinking_level: Option<ThinkingLevelArg>,
 
@@ -279,7 +282,7 @@ pub enum Commands {
         #[arg(long)]
         thinking_budget: Option<i32>,
 
-        /// Thinking level for Gemini 3 models (low or high)
+        /// Thinking level for Gemini 3 and later (each model accepts some of the levels)
         #[arg(long, value_enum)]
         thinking_level: Option<ThinkingLevelArg>,
     },
@@ -339,30 +342,38 @@ pub enum CacheCommands {
         /// System instruction to include in cache
         #[arg(long)]
         system: Option<String>,
+
+        /// Model that the cache is for
+        #[arg(short, long, default_value = DEFAULT_MODEL)]
+        model: String,
     },
 
     /// List all cached contents
     List {
-        /// Number of caches to list per page
+        /// Location to list, such as global (defaults to where the default model is served)
         #[arg(short, long)]
+        location: Option<String>,
+
+        /// Number of caches to list per page
+        #[arg(long)]
         page_size: Option<i32>,
     },
 
     /// Get cache details by ID
     Get {
-        /// Cache ID
+        /// Full cache name, or an ID in the configured region
         cache_id: String,
     },
 
     /// Delete a cache by ID
     Delete {
-        /// Cache ID
+        /// Full cache name, or an ID in the configured region
         cache_id: String,
     },
 
     /// Update cache TTL
     Update {
-        /// Cache ID
+        /// Full cache name, or an ID in the configured region
         cache_id: String,
 
         /// New TTL in seconds
@@ -398,7 +409,7 @@ pub enum ModelsCommands {
         gemini: bool,
 
         /// Number of models to list per page
-        #[arg(short, long)]
+        #[arg(long)]
         page_size: Option<i32>,
     },
 
@@ -411,7 +422,7 @@ pub enum ModelsCommands {
     /// List available locations
     Locations {
         /// Number of locations to list per page
-        #[arg(short, long)]
+        #[arg(long)]
         page_size: Option<i32>,
     },
 
@@ -429,5 +440,17 @@ pub enum ModelsCommands {
 impl Cli {
     pub fn parse() -> Self {
         <Self as Parser>::parse()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    /// Clap checks this only when a command runs, and only in debug builds.
+    #[test]
+    fn no_command_has_conflicting_options() {
+        Cli::command().debug_assert();
     }
 }

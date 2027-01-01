@@ -1,16 +1,24 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// Request-scoped metadata passed to Gemini models.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+use crate::unique_fields::{private_json, unique_fields};
+
+private_json! {
+RequestMetadataJson: Serialize as "RequestMetadata";
+
+/// Request-scoped metadata for the caller. It is not sent to Vertex AI.
+#[derive(Debug, Clone, Deserialize, Default)]
 pub struct RequestMetadata {
     /// Optional user identifier used for safety/auditing.
     #[serde(rename = "userId", skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,
-    /// Additional key/value pairs forwarded to the model.
+    /// Additional key/value pairs.
     #[serde(flatten)]
     pub custom: HashMap<String, serde_json::Value>,
 }
+}
+
+unique_fields!(RequestMetadata, RequestMetadataJson, custom);
 
 impl RequestMetadata {
     /// Create a new, empty metadata payload.

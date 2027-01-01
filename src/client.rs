@@ -1,7 +1,7 @@
 //! Vertex AI client implementation
 
 use crate::auth::{from_env, AuthProvider};
-use crate::config::{endpoint_for_region, Config, DEFAULT_ANTHROPIC_LOCATION};
+use crate::config::{endpoint_for_region, is_location, Config, DEFAULT_ANTHROPIC_LOCATION};
 use crate::error::{Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
 use crate::model_info::{gemini_default_location, get_model_info};
@@ -10,7 +10,9 @@ use crate::models::{
     StreamingResponse,
 };
 use futures_util::stream::Stream;
-use reqwest::{header, Client as HttpClient, Response, StatusCode};
+use reqwest::{
+    header, redirect::Policy, Client as HttpClient, RequestBuilder, Response, StatusCode,
+};
 use std::collections::HashMap;
 use std::pin::Pin;
 use tokio::time::{sleep, Duration};
@@ -26,6 +28,7 @@ pub struct VertexClient {
     max_retries: u32,
     publisher_locations: HashMap<String, String>,
     custom_base_url: bool,
+    api_version: String,
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +36,19 @@ pub struct ModelRequestContext {
     pub endpoint: String,
     pub resource_path: String,
     pub relative_path: String,
+}
+
+impl ModelRequestContext {
+    /// The `projects/{project}/locations/{location}` that holds the model.
+    pub(crate) fn parent(&self) -> &str {
+        let end = self.resource_path.match_indices('/').nth(3).map(|(index, _)| index);
+        &self.resource_path[..end.unwrap_or(self.resource_path.len())]
+    }
+
+    /// The location that holds the model.
+    pub(crate) fn location(&self) -> &str {
+        self.parent().rsplit('/').next().unwrap_or_default()
+    }
 }
 
 impl VertexClient {
@@ -43,8 +59,9 @@ impl VertexClient {
     /// Returns an error when authentication cannot be configured or the
     /// provided config fails validation.
     pub async fn new(config: Config) -> Result<Self> {
-        let auth_provider =
-            from_env().await.map_err(|e| VertexError::Authentication { message: e.to_string() })?;
+        let auth_provider = from_env()
+            .await
+            .map_err(|e| VertexError::Authentication { message: format!("{e:#}") })?;
         Self::with_config_and_auth_provider(config, auth_provider).await
     }
 
@@ -55,8 +72,9 @@ impl VertexClient {
     /// Returns an error when authentication cannot be configured or the
     /// provided project/location pair is invalid.
     pub async fn new_legacy(project_id: &str, location: &str) -> Result<Self> {
-        let auth_provider =
-            from_env().await.map_err(|e| VertexError::Authentication { message: e.to_string() })?;
+        let auth_provider = from_env()
+            .await
+            .map_err(|e| VertexError::Authentication { message: format!("{e:#}") })?;
         Self::with_auth_provider(project_id, location, auth_provider).await
     }
 
@@ -71,15 +89,11 @@ impl VertexClient {
         location: &str,
         auth_provider: Box<dyn AuthProvider>,
     ) -> Result<Self> {
-        let mut config = Config {
+        let config = Config {
             project_id: project_id.to_string(),
             region: location.to_string(),
             ..Config::default()
         };
-
-        if let Some(anthropic_location) = Config::anthropic_location_override() {
-            config.publisher_locations.insert("anthropic".to_string(), anthropic_location);
-        }
 
         Self::with_config_and_auth_provider(config, auth_provider).await
     }
@@ -99,7 +113,14 @@ impl VertexClient {
 
     // Preserve the established async API even when the implementation is synchronous.
     #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
-    async fn build_with_auth(config: Config, auth_provider: Box<dyn AuthProvider>) -> Result<Self> {
+    async fn build_with_auth(
+        mut config: Config,
+        auth_provider: Box<dyn AuthProvider>,
+    ) -> Result<Self> {
+        config.publisher_locations = effective_publisher_locations(
+            config.publisher_locations,
+            Config::anthropic_location_override(),
+        )?;
         if let Err(err) = config.validate() {
             return Err(VertexError::configuration(err.to_string()));
         }
@@ -107,8 +128,10 @@ impl VertexClient {
         let request_timeout = Duration::from_secs(config.timeout_secs);
         let http_client = HttpClient::builder()
             .timeout(request_timeout)
-            .user_agent("vertex-rust-sdk/0.1.0")
+            .user_agent(crate::user_agent())
             .no_proxy()
+            // A redirect would repeat a billable call, or show it to another host.
+            .redirect(Policy::none())
             .build()
             .map_err(VertexError::Request)?;
 
@@ -116,7 +139,6 @@ impl VertexClient {
         let default_endpoint = endpoint_for_region(&config.region);
         let custom_base_url =
             config.base_url_override.is_some() || !base_url.eq_ignore_ascii_case(&default_endpoint);
-        let publisher_locations = Self::prepare_publisher_locations(config.publisher_locations);
 
         Ok(Self {
             project_id: config.project_id.clone(),
@@ -126,21 +148,10 @@ impl VertexClient {
             base_url,
             request_timeout,
             max_retries: config.max_retries,
-            publisher_locations,
+            publisher_locations: config.publisher_locations,
             custom_base_url,
+            api_version: config.api_version,
         })
-    }
-
-    fn prepare_publisher_locations(
-        mut overrides: HashMap<String, String>,
-    ) -> HashMap<String, String> {
-        if let Some(env_override) = Config::anthropic_location_override() {
-            overrides.insert("anthropic".to_string(), env_override);
-        } else if overrides.get("anthropic").is_none_or(|value| value.trim().is_empty()) {
-            overrides.insert("anthropic".to_string(), DEFAULT_ANTHROPIC_LOCATION.to_string());
-        }
-
-        overrides
     }
 
     /// Get the project ID
@@ -155,6 +166,11 @@ impl VertexClient {
         &self.location
     }
 
+    /// The configured version of the generation and token counting APIs.
+    pub(crate) fn api_version(&self) -> &str {
+        &self.api_version
+    }
+
     pub(crate) const fn request_timeout(&self) -> Duration {
         self.request_timeout
     }
@@ -163,14 +179,17 @@ impl VertexClient {
         &self,
         descriptor: &ModelDescriptor,
     ) -> ModelRequestContext {
-        let model_name = effective_model_name(descriptor);
-        let location = self.location_for_model(descriptor.publisher(), &model_name);
-        let relative_path = format!("publishers/{}/models/{}", descriptor.publisher(), model_name);
-        let endpoint = self.endpoint_for_location(&location);
-        let resource_path =
-            format!("projects/{}/locations/{}/{}", self.project_id(), location, relative_path);
-
-        ModelRequestContext { endpoint, resource_path, relative_path }
+        let model = descriptor.sibling(effective_model_name(descriptor));
+        // A full resource name decides where to call the model.
+        let location = descriptor.location().map_or_else(
+            || self.location_for_model(model.publisher(), model.model()),
+            ToString::to_string,
+        );
+        ModelRequestContext {
+            endpoint: self.endpoint_for_location(&location),
+            resource_path: model.resource_path(self.project_id(), &location),
+            relative_path: model.relative_path(),
+        }
     }
 
     /// Expose the computed endpoint/location for debugging and logging.
@@ -179,24 +198,56 @@ impl VertexClient {
         self.model_request_context(descriptor)
     }
 
+    /// The location that the configuration sets for a publisher.
+    pub(crate) fn publisher_location(&self, publisher: &str) -> Option<String> {
+        self.publisher_locations.get(publisher).cloned()
+    }
+
+    /// The location that a full model name fixes, for calls that start work in
+    /// the client's own project.
+    ///
+    /// The name must give the project as the client does. A request may leave the
+    /// project out, so the service could not notice a number of another project.
+    pub(crate) fn location_in_project<'a>(
+        &self,
+        descriptor: &'a ModelDescriptor,
+    ) -> Result<Option<&'a str>> {
+        match descriptor.project() {
+            Some(other) if other != self.project_id() => Err(self.other_project(other)),
+            _ => Ok(descriptor.location()),
+        }
+    }
+
+    /// Refuse the registry name of a tuned model when its project is clearly not
+    /// the client's.
+    ///
+    /// Vertex writes these names with the project's number, which only the service
+    /// can match with a project ID. So the request has to send the full name.
+    pub(crate) fn check_registry_project(&self, named: &str) -> Result<()> {
+        let project = self.project_id();
+        let is_number = |name: &str| name.bytes().all(|byte| byte.is_ascii_digit());
+        if named == project || is_number(named) != is_number(project) {
+            return Ok(());
+        }
+        Err(self.other_project(named))
+    }
+
+    fn other_project(&self, named: &str) -> VertexError {
+        VertexError::configuration(format!(
+            "The call runs in the client's project {}, but the model names {named}",
+            self.project_id()
+        ))
+    }
+
     fn location_for_model(&self, publisher: &str, model: &str) -> String {
-        let publisher_location = self.publisher_locations.get(publisher);
-        if let Some(location) = publisher_location.filter(|location| {
-            !location.is_empty()
-                && (publisher != "anthropic"
-                    || !location.eq_ignore_ascii_case(DEFAULT_ANTHROPIC_LOCATION))
-        }) {
-            return location.to_ascii_lowercase();
+        if let Some(location) = self.publisher_location(publisher) {
+            return location;
         }
         if is_multi_region(&self.location) {
             return self.location.to_ascii_lowercase();
         }
 
-        if let Some(location) = model_location_override(publisher, model) {
-            return location.to_string();
-        }
-
-        publisher_location.cloned().unwrap_or_else(|| self.location.clone())
+        default_model_location(publisher, model).unwrap_or(&self.location).to_string()
     }
 
     pub(crate) fn endpoint_for_location(&self, location: &str) -> String {
@@ -210,6 +261,40 @@ impl VertexClient {
     #[allow(clippy::unused_self)]
     pub(crate) fn build_url_for_endpoint(&self, endpoint: &str, path: &str) -> String {
         format!("{endpoint}{path}")
+    }
+
+    /// Build the URL of a resource collection in one of the project's locations.
+    pub(crate) fn collection_url(
+        &self,
+        version: &str,
+        location: &str,
+        collection: &str,
+    ) -> Result<String> {
+        let location = location.to_ascii_lowercase();
+        check_location(&location)?;
+        let endpoint = self.endpoint_for_location(&location);
+        let project = self.project_id();
+        Ok(format!("{endpoint}/{version}/projects/{project}/locations/{location}/{collection}"))
+    }
+
+    /// Build the URL of a resource given its full name or its bare ID.
+    ///
+    /// A bare ID is looked up in the client's location.
+    pub(crate) fn resource_url(
+        &self,
+        version: &str,
+        collection: &str,
+        resource: &str,
+    ) -> Result<String> {
+        let resource = resource.trim();
+        if !resource.contains('/') {
+            check_path_segment(resource, "resource ID")?;
+            let parent = self.collection_url(version, self.location(), collection)?;
+            return Ok(format!("{parent}/{resource}"));
+        }
+
+        let ResourceName { location, .. } = ResourceName::parse(resource, collection)?;
+        Ok(format!("{}/{version}/{resource}", self.endpoint_for_location(location)))
     }
 
     /// Get the HTTP client
@@ -232,12 +317,33 @@ impl VertexClient {
         crate::cache::CacheApi::new(self)
     }
 
+    /// Get the batch prediction jobs API
+    #[must_use]
+    pub const fn batch_jobs(&self) -> crate::batch::BatchJobsApi<'_> {
+        crate::batch::BatchJobsApi::new(self)
+    }
+
+    /// Get the tuning jobs API
+    #[must_use]
+    pub const fn tuning_jobs(&self) -> crate::tuning::TuningJobsApi<'_> {
+        crate::tuning::TuningJobsApi::new(self)
+    }
+
+    /// Add the credentials to a request.
+    pub(crate) async fn authorize(&self, request: RequestBuilder) -> Result<RequestBuilder> {
+        let request = request.bearer_auth(self.get_auth_token().await?);
+        Ok(match self.auth_provider.quota_project().await {
+            Some(project) => request.header("x-goog-user-project", project),
+            None => request,
+        })
+    }
+
     /// Get an authentication token
     pub(crate) async fn get_auth_token(&self) -> Result<String> {
         self.auth_provider
             .get_token()
             .await
-            .map_err(|e| VertexError::Authentication { message: e.to_string() })
+            .map_err(|e| VertexError::Authentication { message: format!("{e:#}") })
     }
 
     /// Make an authenticated request
@@ -261,16 +367,9 @@ impl VertexClient {
             let url = url.clone();
             let extra_headers = extra_headers.to_vec();
             async move {
-                let token = self
-                    .auth_provider
-                    .get_token()
-                    .await
-                    .map_err(|e| VertexError::Authentication { message: e.to_string() })?;
-
                 let mut request_builder = self
-                    .http_client
-                    .post(&url)
-                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .authorize(self.http_client.post(&url))
+                    .await?
                     .header(header::CONTENT_TYPE, "application/json");
 
                 for (key, value) in &extra_headers {
@@ -292,16 +391,9 @@ impl VertexClient {
         self.send_with_retry(|| {
             let url = url.clone();
             async move {
-                let token = self
-                    .auth_provider
-                    .get_token()
-                    .await
-                    .map_err(|e| VertexError::Authentication { message: e.to_string() })?;
-
                 let response = self
-                    .http_client
-                    .get(&url)
-                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .authorize(self.http_client.get(&url))
+                    .await?
                     .header(header::CONTENT_TYPE, "application/json")
                     .send()
                     .await
@@ -360,7 +452,7 @@ impl VertexClient {
     ) -> Result<CountTokensResponse> {
         let descriptor = ModelDescriptor::parse(model)?;
         let context = self.model_request_context(&descriptor);
-        let path = format!("/v1/{}:countTokens", context.resource_path);
+        let path = format!("/{}/{}:countTokens", self.api_version, context.resource_path);
         let url = self.build_url_for_endpoint(&context.endpoint, &path);
 
         let response = self.make_authenticated_request(&url, request).await?;
@@ -477,9 +569,104 @@ impl VertexClientBuilder {
     }
 }
 
-fn model_location_override(publisher: &str, model: &str) -> Option<&'static str> {
+/// The parts of `projects/{project}/locations/{location}/{collection}/{id}`.
+pub(crate) struct ResourceName<'a> {
+    pub project: &'a str,
+    pub location: &'a str,
+    pub id: &'a str,
+}
+
+impl<'a> ResourceName<'a> {
+    /// Split the full name of a resource in `collection` and check each part.
+    pub(crate) fn parse(name: &'a str, collection: &str) -> Result<Self> {
+        let segments: Vec<&str> = name.split('/').collect();
+        let project_resource = match segments[..] {
+            ["projects", project, "locations", location, kind, id] if kind == collection => {
+                Some(Self { project, location, id })
+            }
+            _ => None,
+        };
+        let resource = project_resource.ok_or_else(|| {
+            VertexError::configuration(format!(
+                "Expected projects/*/locations/*/{collection}/*, got {name}"
+            ))
+        })?;
+        // Domain-scoped project IDs look like `example.com:project`.
+        check_path_segment(&resource.project.replacen(':', "-", 1), "project")?;
+        check_location(resource.location)?;
+        check_path_segment(resource.id, "resource ID")?;
+        Ok(resource)
+    }
+}
+
+/// Reject a value that would change the request's host or path.
+fn check_location(location: &str) -> Result<()> {
+    if is_location(location) && !location.is_empty() {
+        Ok(())
+    } else {
+        Err(VertexError::configuration(format!("Invalid location: {location:?}")))
+    }
+}
+
+/// Reject a value that would change the request path when put into a URL.
+pub(crate) fn check_path_segment(segment: &str, label: &str) -> Result<()> {
+    let valid = segment.bytes().any(|byte| byte != b'.')
+        && segment.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.@".contains(&byte));
+    if valid {
+        Ok(())
+    } else {
+        Err(VertexError::configuration(format!("Invalid {label}: {segment:?}")))
+    }
+}
+
+/// Add encoded `pageSize` and `pageToken` parameters to a list URL.
+pub(crate) fn with_page_query(
+    url: &str,
+    page_size: Option<i32>,
+    page_token: Option<&str>,
+) -> Result<String> {
+    let mut url = reqwest::Url::parse(url)
+        .map_err(|err| VertexError::configuration(format!("Invalid request URL: {err}")))?;
+    if let Some(size) = page_size {
+        url.query_pairs_mut().append_pair("pageSize", &size.to_string());
+    }
+    if let Some(token) = page_token {
+        url.query_pairs_mut().append_pair("pageToken", token);
+    }
+    Ok(url.into())
+}
+
+/// Bring the locations into the form that the client uses.
+///
+/// Names and locations are lowercase, and empty locations count as not set. The
+/// environment only fills a gap.
+fn effective_publisher_locations(
+    configured: HashMap<String, String>,
+    anthropic_fallback: Option<String>,
+) -> Result<HashMap<String, String>> {
+    let mut locations = HashMap::new();
+    for (publisher, location) in configured {
+        let publisher = publisher.trim().to_ascii_lowercase();
+        let location = location.trim().to_ascii_lowercase();
+        if location.is_empty() {
+            continue;
+        }
+        let other = locations.insert(publisher.clone(), location.clone());
+        if other.is_some_and(|other| other != location) {
+            return Err(VertexError::configuration(format!(
+                "publisher_locations names {publisher} twice, with different locations"
+            )));
+        }
+    }
+    if let Some(location) = anthropic_fallback {
+        locations.entry("anthropic".to_string()).or_insert_with(|| location.to_ascii_lowercase());
+    }
+    Ok(locations)
+}
+
+fn default_model_location(publisher: &str, model: &str) -> Option<&'static str> {
     match publisher.to_ascii_lowercase().as_str() {
-        "anthropic" => anthropic_global_model(model).then_some("global"),
+        "anthropic" => Some(DEFAULT_ANTHROPIC_LOCATION),
         "google" => gemini_default_location(model),
         _ => None,
     }
@@ -525,69 +712,8 @@ fn anthropic_model_version(model: &str) -> Option<&'static str> {
     }
 }
 
-const fn is_multi_region(location: &str) -> bool {
+pub(crate) const fn is_multi_region(location: &str) -> bool {
     location.eq_ignore_ascii_case("us") || location.eq_ignore_ascii_case("eu")
-}
-
-fn anthropic_global_model(model_name: &str) -> bool {
-    matches!(
-        normalize_model_key(model_name).as_str(),
-        // 4.5 family
-        "claude-haiku-4-5"
-            | "claude-haiku-45"
-            | "haiku-4-5"
-            | "haiku-45"
-            | "claude-sonnet-4-5"
-            | "claude-sonnet-45"
-            | "sonnet-4-5"
-            | "sonnet-45"
-            | "claude-opus-4-5"
-            | "claude-opus-45"
-            | "opus-4-5"
-            | "opus-45"
-            // 4.6 family
-            | "claude-opus-4-6"
-            | "claude-opus-46"
-            | "opus-4-6"
-            | "opus-46"
-            | "claude-sonnet-4-6"
-            | "claude-sonnet-46"
-            | "sonnet-4-6"
-            | "sonnet-46"
-            // 4.7 / 4.8 family
-            | "claude-opus-4-7"
-            | "claude-opus-47"
-            | "opus-4-7"
-            | "opus-47"
-            | "claude-opus-4-8"
-            | "claude-opus-48"
-            | "opus-4-8"
-            | "opus-48"
-            // 5 family
-            | "claude-sonnet-5"
-            | "sonnet-5"
-            | "claude-fable-5"
-            | "fable-5"
-            | "claude-opus-5"
-            | "opus-5"
-            | "claude-sonnet-5-5"
-            | "claude-opus-5-5"
-            | "claude-haiku-5-5"
-            | "claude-fable-5-1"
-            | "claude-fable-5-2"
-            | "claude-mythos-5"
-            | "claude-mythos-5-1"
-            | "claude-mythos-5-2"
-            // 4.1 / 4.0 family
-            | "claude-opus-4-1"
-            | "claude-opus-41"
-            | "opus-4-1"
-            | "opus-41"
-            | "claude-sonnet-4"
-            | "sonnet-4"
-            | "claude-opus-4"
-            | "opus-4"
-    )
 }
 
 fn normalize_model_key(model_name: &str) -> String {
@@ -619,16 +745,39 @@ mod tests {
     }
 
     async fn build_test_client() -> VertexClient {
-        let mut config = Config {
+        let config = Config {
             project_id: "test-project".to_string(),
             region: "us-central1".to_string(),
             ..Config::default()
         };
-        config.publisher_locations.insert("anthropic".to_string(), "us-east5".to_string());
 
         VertexClient::with_config_and_auth_provider(config, Box::new(TestAuthProvider))
             .await
             .expect("vertex client")
+    }
+
+    #[tokio::test]
+    async fn a_full_model_name_keeps_its_project_and_location() {
+        let client = build_test_client().await;
+        for name in [
+            "projects/other/locations/europe-west4/publishers/google/models/gemini-3.8-flash",
+            "projects/example.com:other/locations/us-east5/publishers/anthropic/models/claude-sonnet-4-6",
+        ] {
+            let context = client.context_for_model(&ModelDescriptor::parse(name).unwrap());
+            assert_eq!(context.resource_path, name);
+            let location = name.split('/').nth(3).unwrap();
+            assert_eq!(context.endpoint, format!("https://{location}-aiplatform.googleapis.com"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tuned_model_is_called_where_its_endpoint_is() {
+        let client = build_test_client().await;
+        let name = "projects/123/locations/europe-west4/endpoints/456";
+        let context = client.context_for_model(&ModelDescriptor::parse(name).unwrap());
+        assert_eq!(context.endpoint, "https://europe-west4-aiplatform.googleapis.com");
+        assert_eq!(context.resource_path, name);
+        assert_eq!(context.parent(), "projects/123/locations/europe-west4");
     }
 
     #[tokio::test]
@@ -680,16 +829,6 @@ mod tests {
                 format!("projects/test-project/locations/global/publishers/google/models/{model}")
             );
         }
-    }
-
-    #[test]
-    fn anthropic_global_model_detects_4_5_variants() {
-        assert!(anthropic_global_model("claude-haiku-4-5@20251001"));
-        assert!(anthropic_global_model("haiku-4.5"));
-        assert!(anthropic_global_model(" HAIKU-45 "));
-        assert!(anthropic_global_model("claude-sonnet-4-5"));
-        assert!(anthropic_global_model("sonnet-4.5"));
-        assert!(anthropic_global_model(" CLAUDE-SONNET-45 "));
     }
 
     #[test]
@@ -759,14 +898,6 @@ mod tests {
         assert_eq!(effective_model_name(&o4), "claude-opus-4@20250514");
     }
 
-    #[test]
-    fn claude_46_models_use_global_location() {
-        assert!(anthropic_global_model("claude-opus-4-6"));
-        assert!(anthropic_global_model("opus-4.6"));
-        assert!(anthropic_global_model("claude-sonnet-4-6"));
-        assert!(anthropic_global_model("sonnet-4.6"));
-    }
-
     #[tokio::test]
     async fn latest_claude_models_and_short_aliases_use_global_location() {
         let client = build_test_client().await;
@@ -783,6 +914,9 @@ mod tests {
             ("haiku-55", "claude-haiku-5-5"),
             ("fable-5.2", "claude-fable-5-2"),
             ("mythos-5.2", "claude-mythos-5-2"),
+            ("opus-5.6", "claude-opus-5-6"),
+            ("claude-sonnet-5-6", "claude-sonnet-5-6"),
+            ("claude-opus-9", "claude-opus-9"),
         ] {
             let descriptor = ModelDescriptor::parse(model).unwrap();
             let context = client.model_request_context(&descriptor);
@@ -795,6 +929,115 @@ mod tests {
                 )
             );
             assert!(!context.relative_path.contains('@'));
+        }
+    }
+
+    #[tokio::test]
+    async fn explicit_claude_locations_win() {
+        for (location, expected) in [
+            ("us", "us"),
+            ("europe-west1", "europe-west1"),
+            ("us-east5", "us-east5"),
+            ("", "global"),
+        ] {
+            let mut config = Config { project_id: "test-project".into(), ..Config::default() };
+            config.publisher_locations.insert("anthropic".into(), location.into());
+            let client =
+                VertexClient::with_config_and_auth_provider(config, Box::new(TestAuthProvider))
+                    .await
+                    .unwrap();
+            let descriptor = ModelDescriptor::parse("claude-sonnet-4-6").unwrap();
+            let context = client.model_request_context(&descriptor);
+            assert_eq!(context.resource_path.split('/').nth(3), Some(expected));
+        }
+    }
+
+    #[test]
+    fn publisher_locations_are_brought_into_one_form() {
+        let locations = |entries: &[(&str, &str)], fallback: Option<&str>| {
+            let entries = entries.iter().map(|(p, l)| ((*p).to_string(), (*l).to_string()));
+            effective_publisher_locations(entries.collect(), fallback.map(ToString::to_string))
+        };
+        let both = locations(&[(" Anthropic", "EU "), ("google", "")], Some("us-east5")).unwrap();
+        assert_eq!(both, HashMap::from([("anthropic".to_string(), "eu".to_string())]));
+        let filled = locations(&[("anthropic", " ")], Some("US")).unwrap();
+        assert_eq!(filled["anthropic"], "us");
+        assert!(locations(&[("anthropic", "eu"), ("Anthropic", "us")], None).is_err());
+        assert!(locations(&[("anthropic", "eu"), ("Anthropic", "EU")], None).is_ok());
+    }
+
+    #[tokio::test]
+    async fn names_cannot_change_the_host_or_the_method() {
+        for location in ["evil.example/", "a@b", "a.b", "a_b"] {
+            let auth = Box::new(TestAuthProvider);
+            assert!(VertexClient::with_auth_provider("p", location, auth).await.is_err());
+            let mut config = Config { project_id: "p".into(), ..Config::default() };
+            config.publisher_locations.insert("google".into(), location.into());
+            let auth = Box::new(TestAuthProvider);
+            assert!(VertexClient::with_config_and_auth_provider(config, auth).await.is_err());
+            let name = format!("projects/p/locations/{location}/publishers/google/models/m");
+            assert!(ModelDescriptor::parse(&name).is_err(), "{name}");
+        }
+        for model in [
+            "google/veo-3.1:predictLongRunning?x=",
+            "models/..",
+            "publishers/google/models/x/../y",
+            "publishers/a b/models/x",
+        ] {
+            assert!(ModelDescriptor::parse(model).is_err(), "{model}");
+        }
+        let model = ModelDescriptor::parse("publishers/Anthropic/models/claude-opus-5").unwrap();
+        assert_eq!(model.publisher(), "anthropic");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::significant_drop_tightening)]
+    async fn calls_do_not_follow_redirects() {
+        let mut server = mockito::Server::new_async().await;
+        let redirect = server
+            .mock("POST", "/start")
+            .with_status(307)
+            .with_header("location", "/elsewhere")
+            .create_async()
+            .await;
+        let elsewhere = server.mock("POST", "/elsewhere").expect(0).create_async().await;
+        let client = build_test_client().await;
+        let url = format!("{}/start", server.url());
+        let response = client.make_authenticated_request(&url, &"prompt").await.unwrap();
+        assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+        redirect.assert_async().await;
+        elsewhere.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn a_tuned_model_may_name_its_project_by_number() {
+        let mut client = build_test_client().await;
+        for (own, named, is_allowed) in [
+            ("my-project", "my-project", true),
+            ("my-project", "987654", true),
+            ("987654", "my-project", true),
+            ("my-project", "other-project", false),
+            ("987654", "123456", false),
+        ] {
+            client.project_id = own.to_string();
+            assert_eq!(client.check_registry_project(named).is_ok(), is_allowed, "{own} {named}");
+        }
+    }
+
+    #[tokio::test]
+    async fn gemini_models_missing_from_the_catalog_use_global_location() {
+        let client = build_test_client().await;
+        for (model, location) in [
+            ("gemini-4-hydrogen", "global"),
+            ("gemini-5-anything", "global"),
+            ("gemini-argon-next", "global"),
+            ("gemini-9-live", "us-central1"),
+            ("gemini-embedding-9", "us-central1"),
+            ("gemini-2.5-pro-tts", "us-central1"),
+            ("my-tuned-model", "us-central1"),
+        ] {
+            let context = client.model_request_context(&ModelDescriptor::parse(model).unwrap());
+            assert_eq!(context.resource_path.split('/').nth(3), Some(location), "{model}");
         }
     }
 
@@ -822,13 +1065,6 @@ mod tests {
                 format!("projects/test-project/locations/eu/publishers/{publisher}/models/{id}")
             );
         }
-    }
-
-    #[test]
-    fn claude_41_and_4_models_use_global_location() {
-        assert!(anthropic_global_model("claude-opus-4-1"));
-        assert!(anthropic_global_model("claude-sonnet-4"));
-        assert!(anthropic_global_model("claude-opus-4"));
     }
 
     #[test]

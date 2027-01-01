@@ -155,7 +155,7 @@ impl ContentRequestBuilder {
         self
     }
 
-    /// Attach request metadata that will be forwarded to the model.
+    /// Attach request metadata, which stays local and is not sent.
     pub fn metadata(mut self, metadata: RequestMetadata) -> Self {
         if metadata.is_empty() {
             self.metadata = None;
@@ -196,9 +196,8 @@ impl ContentRequestBuilder {
             },
             tools: if self.tools.is_empty() { None } else { Some(self.tools) },
             system_instruction: self.system_instruction,
-            cached_content: None,
-            tool_config: None,
             metadata: self.metadata,
+            ..GenerateContentRequest::default()
         }
     }
 }
@@ -378,7 +377,7 @@ impl TokenCountBuilder {
     /// Build the token counting request
     #[must_use]
     pub fn build(self) -> CountTokensRequest {
-        CountTokensRequest { contents: self.contents }
+        CountTokensRequest::with_contents(self.contents)
     }
 }
 

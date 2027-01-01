@@ -94,15 +94,16 @@ pub enum Commands {
 
     /// Get details for a specific model
     GetModel {
-        /// Model name (e.g., "gemini-2.0-flash-001")
+        /// Model name (e.g., "gemini-3.8-flash")
         model: String,
     },
 
     /// List available regions/locations
     ListLocations,
 
-    /// Test gemini-2.0-flash specifically
-    TestGemini2Flash {
+    /// Test the SDK's default Gemini model
+    #[command(alias = "test-gemini2-flash")]
+    TestDefaultModel {
         /// Prompt to send
         #[arg(short, long, default_value = "Hello, what model are you?")]
         prompt: String,
@@ -115,6 +116,13 @@ pub enum Commands {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_command_has_conflicting_options() {
+        use clap::CommandFactory;
+
+        Cli::command().debug_assert();
+    }
 
     #[test]
     fn defaults_match_expectations() {

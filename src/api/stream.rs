@@ -1,13 +1,13 @@
 //! Streaming content generation API
 
-use super::generate::{generation_api_version, prepare_generation_request, SegmentRequest};
+use super::generate::SegmentRequest;
 use crate::client::VertexClient;
 use crate::error::{Result, VertexError};
 use crate::model_descriptor::ModelDescriptor;
 use crate::models::{GenerateContentRequest, GenerateContentSegment, StreamingResponse};
 use crate::streaming::{SegmentSseParser, SseParser};
 use crate::streaming_support::{SsePayloadParser, SseStreamState};
-use futures_util::stream::{self, Stream, TryStreamExt};
+use futures_util::stream::Stream;
 use reqwest::header;
 use serde::Serialize;
 use std::pin::Pin;
@@ -21,7 +21,7 @@ impl VertexClient {
     ///
     /// # Arguments
     ///
-    /// * `model` - The model ID to use (e.g., "gemini-2.0-flash-001")
+    /// * `model` - The model ID to use (e.g., "gemini-3.8-flash")
     /// * `request` - The generation request containing content and configuration
     ///
     /// # Returns
@@ -43,7 +43,7 @@ impl VertexClient {
     /// };
     /// let client = VertexClient::new(config).await?;
     /// let request = GenerateContentRequest::new("Write a story");
-    /// let mut stream = client.stream_generate_content("gemini-2.0-flash-001", &request).await?;
+    /// let mut stream = client.stream_generate_content("gemini-3.8-flash", &request).await?;
     ///
     /// while let Some(chunk) = stream.next().await {
     ///     match chunk {
@@ -70,8 +70,8 @@ impl VertexClient {
         request: &GenerateContentRequest,
     ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamingResponse>> + Send>>> {
         let descriptor = ModelDescriptor::parse(model)?;
-        let request = prepare_generation_request(&descriptor, request)?;
-        let version = generation_api_version(&descriptor);
+        let request = self.prepare_generation_request(&descriptor, request)?;
+        let version = self.generation_api_version(&descriptor);
         self.stream_generation(&descriptor, version, request.as_ref(), SseParser::new()).await
     }
 
@@ -92,7 +92,7 @@ impl VertexClient {
     ) -> Result<Pin<Box<dyn Stream<Item = Result<GenerateContentSegment<StreamingResponse>>> + Send>>>
     {
         let descriptor = ModelDescriptor::parse(model)?;
-        let request = prepare_generation_request(&descriptor, request)?;
+        let request = self.prepare_generation_request(&descriptor, request)?;
         let segment = SegmentRequest { request: request.as_ref(), continuation_token };
         self.stream_generation(&descriptor, "v1beta1", &segment, SegmentSseParser).await
     }
@@ -117,11 +117,9 @@ impl VertexClient {
             .send_with_retry(|| {
                 let url = url.clone();
                 async move {
-                    let token = self.get_auth_token().await?;
                     let response = self
-                        .http_client()
-                        .post(&url)
-                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .authorize(self.http_client().post(&url))
+                        .await?
                         .header(header::CONTENT_TYPE, "application/json")
                         .header(header::ACCEPT, "text/event-stream")
                         .json(request)
@@ -140,26 +138,8 @@ impl VertexClient {
             return Err(VertexError::http(status, error_text));
         }
 
-        let byte_stream = response.bytes_stream();
-        let state = SseStreamState::new(Box::pin(byte_stream), parser);
-
-        let stream = stream::try_unfold(state, |mut state| async move {
-            loop {
-                if let Some(event) = state.try_parsed_event()? {
-                    return Ok(Some((event, state)));
-                }
-
-                if !state.advance().await? {
-                    if let Some(event) = state.try_parsed_event()? {
-                        return Ok(Some((event, state)));
-                    }
-                    return Ok(None);
-                }
-            }
-        })
-        .into_stream();
-
-        Ok(Box::pin(stream))
+        let state = SseStreamState::new(Box::pin(response.bytes_stream()), parser);
+        Ok(state.into_events())
     }
 }
 

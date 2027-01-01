@@ -1,6 +1,21 @@
+pub use super::citations::Citation;
+use super::request_parts::SystemPrompt;
+pub use super::tools::{
+    RequestTool, Tool, WebSearchLocationType, WebSearchTool, WebSearchToolType,
+    WebSearchUserLocation,
+};
+use crate::unique_fields::{private_json, unique_fields};
 use crate::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+mod content;
+mod stream_events;
+mod usage;
+
+pub use content::*;
+pub use stream_events::*;
+pub use usage::*;
 
 /// Default Anthropics API version required by Vertex Claude endpoints.
 pub const DEFAULT_VERTEX_ANTHROPIC_VERSION: &str = "vertex-2023-10-16";
@@ -34,380 +49,6 @@ impl std::fmt::Display for Role {
     }
 }
 
-/// Multimodal content blocks supported by Claude.
-#[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ContentBlock {
-    /// Plain text content.
-    Text {
-        text: String,
-        #[serde(
-            default,
-            deserialize_with = "deserialize_citations",
-            skip_serializing_if = "Vec::is_empty"
-        )]
-        citations: Vec<Citation>,
-    },
-    /// Inline image encoded as base64.
-    Image { source: ImageSource },
-    /// Inline document (e.g., PDF) encoded as base64.
-    Document { source: DocumentSource },
-    /// Request for a tool/function invocation.
-    ToolUse { id: String, name: String, input: serde_json::Value },
-    /// Result returned from an executed tool.
-    ToolResult {
-        tool_use_id: String,
-        content: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        is_error: Option<bool>,
-    },
-    /// Invocation of a server-managed tool (e.g., `web_search`).
-    ServerToolUse {
-        id: String,
-        name: String,
-        #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
-        input: serde_json::Value,
-    },
-    /// Result payload from a server tool invocation.
-    WebSearchToolResult { tool_use_id: String, content: WebSearchToolContent },
-    /// Extended thinking content block.
-    Thinking {
-        thinking: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        signature: Option<String>,
-    },
-}
-
-fn deserialize_citations<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<Citation>, D::Error> {
-    Option::<Vec<Citation>>::deserialize(deserializer).map(Option::unwrap_or_default)
-}
-
-impl ContentBlock {
-    /// Convenience helper for creating text blocks.
-    #[must_use]
-    pub fn text(text: impl Into<String>) -> Self {
-        Self::Text { text: text.into(), citations: Vec::new() }
-    }
-
-    /// Convenience helper for creating tool result blocks.
-    #[must_use]
-    pub fn tool_result(tool_use_id: impl Into<String>, content: Option<String>) -> Self {
-        Self::ToolResult { tool_use_id: tool_use_id.into(), content, is_error: Some(false) }
-    }
-
-    /// Convenience helper for creating error tool results.
-    #[must_use]
-    pub fn tool_error(tool_use_id: impl Into<String>, message: impl Into<String>) -> Self {
-        Self::ToolResult {
-            tool_use_id: tool_use_id.into(),
-            content: Some(message.into()),
-            is_error: Some(true),
-        }
-    }
-
-    /// Extract text content if present.
-    #[must_use]
-    pub fn as_text(&self) -> Option<&str> {
-        match self {
-            Self::Text { text, .. } => Some(text),
-            _ => None,
-        }
-    }
-}
-
-/// Citation metadata returned alongside text content.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Citation {
-    #[serde(rename = "type")]
-    pub citation_type: String,
-    pub url: String,
-    pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub encrypted_index: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cited_text: Option<String>,
-}
-
-/// Collection returned from a web search tool invocation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum WebSearchToolContent {
-    /// Successful search results.
-    Results(Vec<WebSearchResult>),
-    /// Error reported by the web search subsystem.
-    Error(WebSearchToolError),
-}
-
-/// Individual web search result entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WebSearchResult {
-    #[serde(rename = "type")]
-    pub result_type: String,
-    pub url: String,
-    pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub encrypted_content: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub page_age: Option<String>,
-}
-
-/// Error payload returned when web search fails.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WebSearchToolError {
-    #[serde(rename = "type")]
-    pub error_type: String,
-    pub error_code: WebSearchErrorCode,
-}
-
-/// Enumerates error codes returned by the web search tool.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WebSearchErrorCode {
-    TooManyRequests,
-    InvalidInput,
-    MaxUsesExceeded,
-    QueryTooLong,
-    Unavailable,
-}
-
-/// Image payload supported by Claude messages.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ImageSource {
-    /// Base64 encoded bytes of an image or PDF page.
-    Base64 { media_type: String, data: String },
-}
-
-impl ImageSource {
-    /// Create from a media type and base64 string.
-    #[must_use]
-    pub fn base64(media_type: impl Into<String>, data: impl Into<String>) -> Self {
-        Self::Base64 { media_type: media_type.into(), data: data.into() }
-    }
-
-    /// Encode raw bytes to base64 content.
-    #[must_use]
-    pub fn from_bytes(media_type: impl Into<String>, bytes: &[u8]) -> Self {
-        use base64::prelude::*;
-        let encoded = BASE64_STANDARD.encode(bytes);
-        Self::Base64 { media_type: media_type.into(), data: encoded }
-    }
-}
-
-/// Document payload supported by Claude messages.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum DocumentSource {
-    /// Base64 encoded bytes of a document (e.g., PDF).
-    Base64 { media_type: String, data: String },
-}
-
-impl DocumentSource {
-    /// Create from a media type and base64 string.
-    #[must_use]
-    pub fn base64(media_type: impl Into<String>, data: impl Into<String>) -> Self {
-        Self::Base64 { media_type: media_type.into(), data: data.into() }
-    }
-
-    /// Encode raw bytes to base64 content.
-    #[must_use]
-    pub fn from_bytes(media_type: impl Into<String>, bytes: &[u8]) -> Self {
-        use base64::prelude::*;
-        let encoded = BASE64_STANDARD.encode(bytes);
-        Self::Base64 { media_type: media_type.into(), data: encoded }
-    }
-}
-
-/// Tool definition for Claude tool use / function calling.
-#[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Tool {
-    /// Unique tool name.
-    pub name: String,
-    /// Description shown to the model.
-    pub description: String,
-    /// JSON schema describing the tool input.
-    pub input_schema: serde_json::Value,
-}
-
-impl Tool {
-    /// Create a new tool definition.
-    #[must_use]
-    pub fn new(
-        name: impl Into<String>,
-        description: impl Into<String>,
-        input_schema: serde_json::Value,
-    ) -> Self {
-        Self { name: name.into(), description: description.into(), input_schema }
-    }
-}
-
-/// Supported server-managed tool identifiers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum WebSearchToolType {
-    /// Google-managed web search on Vertex AI.
-    #[serde(rename = "web_search")]
-    VertexWebSearch,
-    #[serde(rename = "web_search_20250305")]
-    #[default]
-    WebSearch,
-    /// 2026-02-09 variant with dynamic filtering support (4.6 models).
-    #[serde(rename = "web_search_20260209")]
-    WebSearchV2,
-}
-
-/// Location metadata to localize web search results.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WebSearchUserLocation {
-    #[serde(rename = "type")]
-    pub location_type: WebSearchLocationType,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub city: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub region: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub country: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub timezone: Option<String>,
-}
-
-impl WebSearchUserLocation {
-    /// Convenience constructor for approximate locations.
-    #[must_use]
-    pub fn approximate(
-        city: impl Into<String>,
-        region: impl Into<String>,
-        country: impl Into<String>,
-        timezone: impl Into<String>,
-    ) -> Self {
-        Self {
-            location_type: WebSearchLocationType::Approximate,
-            city: Some(city.into()),
-            region: Some(region.into()),
-            country: Some(country.into()),
-            timezone: Some(timezone.into()),
-        }
-    }
-}
-
-/// Enumerates supported web search location hint types.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WebSearchLocationType {
-    Approximate,
-}
-
-/// Configuration for Anthropic's managed web search tool.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WebSearchTool {
-    #[serde(rename = "type", default)]
-    pub tool_type: WebSearchToolType,
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_uses: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub allowed_domains: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub blocked_domains: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub user_location: Option<WebSearchUserLocation>,
-}
-
-impl Default for WebSearchTool {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[allow(clippy::missing_const_for_fn)]
-impl WebSearchTool {
-    /// Create the original versioned web search tool configuration.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            tool_type: WebSearchToolType::WebSearch,
-            name: "web_search".to_string(),
-            max_uses: None,
-            allowed_domains: None,
-            blocked_domains: None,
-            user_location: None,
-        }
-    }
-
-    /// Create a Google-managed web search tool for Vertex AI.
-    /// The project must be permitted to use web search by its organization policy.
-    #[must_use]
-    pub fn new_vertex() -> Self {
-        Self { tool_type: WebSearchToolType::VertexWebSearch, ..Self::new() }
-    }
-
-    /// Create a web search tool using the 2026-02-09 variant (for 4.6 models).
-    #[must_use]
-    pub fn new_v2() -> Self {
-        Self {
-            tool_type: WebSearchToolType::WebSearchV2,
-            name: "web_search".to_string(),
-            max_uses: None,
-            allowed_domains: None,
-            blocked_domains: None,
-            user_location: None,
-        }
-    }
-
-    /// Set the maximum number of search invocations allowed.
-    #[must_use]
-    pub fn with_max_uses(mut self, max: Option<u8>) -> Self {
-        self.max_uses = max;
-        self
-    }
-
-    /// Restrict searches to the provided domains.
-    #[must_use]
-    pub fn with_allowed_domains(mut self, domains: Option<Vec<String>>) -> Self {
-        self.allowed_domains = domains;
-        self
-    }
-
-    /// Exclude the provided domains from search.
-    #[must_use]
-    pub fn with_blocked_domains(mut self, domains: Option<Vec<String>>) -> Self {
-        self.blocked_domains = domains;
-        self
-    }
-
-    /// Localize search results.
-    #[must_use]
-    pub fn with_user_location(mut self, location: Option<WebSearchUserLocation>) -> Self {
-        self.user_location = location;
-        self
-    }
-}
-
-/// Envelope for request tools passed to the Claude API.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum RequestTool {
-    /// Custom function defined by the caller.
-    Function(Tool),
-    /// Managed web search tool.
-    WebSearch(WebSearchTool),
-}
-
-impl From<Tool> for RequestTool {
-    fn from(tool: Tool) -> Self {
-        Self::Function(tool)
-    }
-}
-
-impl From<WebSearchTool> for RequestTool {
-    fn from(tool: WebSearchTool) -> Self {
-        Self::WebSearch(tool)
-    }
-}
-
 /// Preferred tool selection behaviour.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(untagged)]
@@ -423,9 +64,12 @@ pub enum ToolChoice {
     None,
 }
 
+private_json! {
+MetadataJson: Serialize as "Metadata";
+
 /// Arbitrary metadata associated with a request.
 #[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
 pub struct Metadata {
     /// Optional user identifier.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -434,6 +78,9 @@ pub struct Metadata {
     #[serde(flatten)]
     pub custom: HashMap<String, serde_json::Value>,
 }
+}
+
+unique_fields!(Metadata, MetadataJson, custom);
 
 impl Metadata {
     #[must_use]
@@ -457,6 +104,7 @@ impl Metadata {
 /// Reason why generation stopped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum StopReason {
     MaxTokens,
     EndTurn,
@@ -465,6 +113,11 @@ pub enum StopReason {
     PauseTurn,
     Refusal,
     ModelContextWindowExceeded,
+    /// Claude could not satisfy the output schema.
+    SchemaEnforcementFailed,
+    /// A reason that this version does not know.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// Effort level for adaptive thinking mode (Claude 4.6+).
@@ -582,13 +235,29 @@ impl ThinkingConfig {
 pub struct CacheControl {
     #[serde(rename = "type")]
     pub cache_type: String,
+    /// How long the cache is kept after its last use: `5m`, which is the
+    /// default, or `1h`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<String>,
+}
+
+impl Default for CacheControl {
+    fn default() -> Self {
+        Self::ephemeral()
+    }
 }
 
 impl CacheControl {
     #[must_use]
     #[allow(clippy::missing_const_for_fn)]
     pub fn ephemeral() -> Self {
-        Self { cache_type: "ephemeral".to_string() }
+        Self { cache_type: "ephemeral".to_string(), ttl: None }
+    }
+
+    /// Keep the cache for an hour. Writing it costs more than the default.
+    #[must_use]
+    pub fn ephemeral_1h() -> Self {
+        Self { ttl: Some("1h".to_string()), ..Self::ephemeral() }
     }
 }
 
@@ -714,15 +383,21 @@ impl CitationsConfig {
     }
 }
 
+private_json! {
+MessageRequestJson: Serialize as "MessageRequest";
+
 /// Request payload for Claude via the Vertex Anthropic endpoint.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// Debug output shows only the names of [`Self::extra_params`], because its
+/// values can hold a credential.
+#[derive(Clone, PartialEq, Deserialize)]
 pub struct MessageRequest {
     #[serde(rename = "anthropic_version")]
     pub anthropic_version: String,
     pub max_tokens: u32,
     pub messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub system: Option<String>,
+    pub system: Option<SystemPrompt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
     #[serde(rename = "top_p", skip_serializing_if = "Option::is_none")]
@@ -755,6 +430,9 @@ pub struct MessageRequest {
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub extra_params: HashMap<String, serde_json::Value>,
 }
+}
+
+unique_fields!(MessageRequest, MessageRequestJson, extra_params);
 
 #[allow(clippy::missing_const_for_fn)]
 impl MessageRequest {
@@ -789,9 +467,10 @@ impl MessageRequest {
         self
     }
 
+    /// Set the system prompt as text. Replaces [`Self::system_blocks`].
     #[must_use]
     pub fn system(mut self, system: impl Into<String>) -> Self {
-        self.system = Some(system.into());
+        self.system = Some(SystemPrompt::Text(system.into()));
         self
     }
 
@@ -903,14 +582,19 @@ impl MessageRequest {
         self
     }
 
-    /// Enable citations in responses for document content.
+    /// Enable citations for every document that has no setting of its own.
+    ///
+    /// See [`ContentBlock::with_citations`] to choose for a single document.
     #[must_use]
     pub fn enable_citations(mut self) -> Self {
         self.citations = Some(CitationsConfig::enabled());
         self
     }
 
-    /// Inject provider-specific parameters (e.g., memory tool configuration).
+    /// Set a parameter by its name in the API (e.g., memory tool configuration).
+    ///
+    /// When there also is a typed field of that name, this value replaces the
+    /// typed one, whichever was set first.
     #[must_use]
     pub fn with_param(mut self, key: impl Into<String>, value: serde_json::Value) -> Self {
         self.extra_params.insert(key.into(), value);
@@ -949,427 +633,5 @@ impl MessageResponse {
     }
 }
 
-/// Token usage metadata returned by Anthropic.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct Usage {
-    #[serde(default)]
-    pub input_tokens: u32,
-    #[serde(default)]
-    pub output_tokens: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_creation_input_tokens: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_read_input_tokens: Option<u32>,
-}
-
-impl Usage {
-    #[must_use]
-    pub const fn total(&self) -> u32 {
-        let cache_creation_input_tokens = match self.cache_creation_input_tokens {
-            Some(tokens) => tokens,
-            None => 0,
-        };
-        let cache_read_input_tokens = match self.cache_read_input_tokens {
-            Some(tokens) => tokens,
-            None => 0,
-        };
-
-        self.input_tokens
-            + self.output_tokens
-            + cache_creation_input_tokens
-            + cache_read_input_tokens
-    }
-}
-
-/// Streaming message delta emitted during SSE sessions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MessageDelta {
-    pub stop_reason: Option<StopReason>,
-    pub stop_sequence: Option<String>,
-}
-
-/// Streaming content block delta emitted during SSE sessions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ContentBlockDelta {
-    #[serde(rename = "type")]
-    pub block_type: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub partial_json: Option<String>,
-    /// Thinking text emitted during extended thinking (may be omitted via display config).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thinking: Option<String>,
-    /// Cryptographic signature chunks emitted after extended thinking text.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signature: Option<String>,
-}
-
-/// High level SSE event wrapper for Claude streaming responses.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum StreamEvent {
-    MessageStart { message: MessageResponse },
-    MessageDelta { delta: MessageDelta, usage: Usage },
-    MessageStop,
-    ContentBlockStart { index: usize, content_block: ContentBlock },
-    ContentBlockDelta { index: usize, delta: ContentBlockDelta },
-    ContentBlockStop { index: usize },
-    Ping,
-    Error { error: HashMap<String, serde_json::Value> },
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use base64::Engine;
-
-    #[test]
-    fn builds_basic_request() {
-        let request = MessageRequest::new()
-            .max_tokens(1024)
-            .system("You are helpful")
-            .add_user_message("Hello")
-            .stream(true);
-
-        assert_eq!(request.messages.len(), 1);
-        assert_eq!(request.max_tokens, 1024);
-        assert_eq!(request.stream, Some(true));
-        assert_eq!(request.anthropic_version, DEFAULT_VERTEX_ANTHROPIC_VERSION);
-    }
-
-    #[test]
-    fn tool_choice_defaults_to_auto() {
-        let choice = ToolChoice::default();
-        matches!(choice, ToolChoice::Auto);
-    }
-
-    #[test]
-    fn metadata_helpers_work() {
-        let metadata =
-            Metadata::new().with_user_id("user-123").with_custom("foo", serde_json::json!("bar"));
-        assert_eq!(metadata.user_id, Some("user-123".to_string()));
-        assert_eq!(metadata.custom.get("foo").unwrap(), &serde_json::json!("bar"));
-    }
-
-    #[test]
-    fn usage_total_tokens() {
-        let usage = Usage {
-            input_tokens: 10,
-            output_tokens: 20,
-            cache_creation_input_tokens: Some(30),
-            cache_read_input_tokens: Some(40),
-        };
-        assert_eq!(usage.total(), 100);
-    }
-
-    #[test]
-    fn usage_roundtrips_prompt_cache_fields() {
-        let payload = r#"{
-            "input_tokens": 100,
-            "output_tokens": 40,
-            "cache_creation_input_tokens": 512,
-            "cache_read_input_tokens": 384
-        }"#;
-        let usage: Usage = serde_json::from_str(payload).expect("usage should parse");
-        assert_eq!(usage.cache_creation_input_tokens, Some(512));
-        assert_eq!(usage.cache_read_input_tokens, Some(384));
-        let re = serde_json::to_string(&usage).expect("usage should serialize");
-        assert!(re.contains("\"cache_creation_input_tokens\":512"));
-        assert!(re.contains("\"cache_read_input_tokens\":384"));
-    }
-
-    #[test]
-    fn usage_omits_cache_fields_when_absent() {
-        let payload = r#"{"input_tokens": 5, "output_tokens": 7}"#;
-        let usage: Usage = serde_json::from_str(payload).expect("usage should parse");
-        assert_eq!(usage.cache_creation_input_tokens, None);
-        assert_eq!(usage.cache_read_input_tokens, None);
-        let re = serde_json::to_string(&usage).expect("usage should serialize");
-        assert!(!re.contains("cache_creation_input_tokens"));
-        assert!(!re.contains("cache_read_input_tokens"));
-    }
-
-    #[test]
-    fn content_block_delta_roundtrips_thinking() {
-        let payload = r#"{
-            "type": "thinking_delta",
-            "thinking": "reasoning chunk"
-        }"#;
-        let delta: ContentBlockDelta = serde_json::from_str(payload).expect("delta should parse");
-        assert_eq!(delta.block_type, "thinking_delta");
-        assert_eq!(delta.thinking.as_deref(), Some("reasoning chunk"));
-        assert!(delta.signature.is_none());
-        let re = serde_json::to_string(&delta).expect("delta should serialize");
-        assert!(!re.contains("signature"));
-    }
-
-    #[test]
-    fn content_block_delta_roundtrips_signature() {
-        let payload = r#"{
-            "type": "signature_delta",
-            "signature": "sig-chunk-abc"
-        }"#;
-        let delta: ContentBlockDelta = serde_json::from_str(payload).expect("delta should parse");
-        assert_eq!(delta.block_type, "signature_delta");
-        assert!(delta.thinking.is_none());
-        assert_eq!(delta.signature.as_deref(), Some("sig-chunk-abc"));
-        let re = serde_json::to_string(&delta).expect("delta should serialize");
-        assert!(re.contains("\"signature\":\"sig-chunk-abc\""));
-    }
-
-    #[test]
-    fn parses_tool_argument_delta_json_fragment() {
-        let payload = r#"{
-            "type": "content_block_delta",
-            "index": 0,
-            "delta": {
-                "type": "input_json_delta",
-                "partial_json": "{\"city\":\"Seat"
-            }
-        }"#;
-
-        let event: StreamEvent = serde_json::from_str(payload).expect("event should parse");
-        match event {
-            StreamEvent::ContentBlockDelta { delta, .. } => {
-                assert_eq!(delta.block_type, "input_json_delta");
-                assert!(delta.text.is_none());
-                assert_eq!(delta.partial_json.as_deref(), Some("{\"city\":\"Seat"));
-            }
-            other => panic!("unexpected event variant: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn document_source_from_bytes_encodes_base64() {
-        let source = DocumentSource::from_bytes("application/pdf", b"hello world");
-
-        match source {
-            DocumentSource::Base64 { media_type, data } => {
-                assert_eq!(media_type, "application/pdf");
-                assert_eq!(data, base64::engine::general_purpose::STANDARD.encode(b"hello world"));
-            }
-        }
-    }
-
-    #[test]
-    fn document_block_serializes_to_expected_shape() {
-        let block = ContentBlock::Document {
-            source: DocumentSource::base64("application/pdf", "ZGF0YQ==".to_string()),
-        };
-
-        let value = serde_json::to_value(&block).expect("serialize document block");
-        let expected = serde_json::json!({
-            "type": "document",
-            "source": {
-                "type": "base64",
-                "media_type": "application/pdf",
-                "data": "ZGF0YQ=="
-            }
-        });
-
-        assert_eq!(value, expected);
-    }
-
-    #[test]
-    fn web_search_tool_serializes() {
-        let tool = WebSearchTool::new()
-            .with_max_uses(Some(3))
-            .with_allowed_domains(Some(vec!["example.com".to_string()]))
-            .with_user_location(Some(WebSearchUserLocation {
-                location_type: WebSearchLocationType::Approximate,
-                city: Some("San Francisco".to_string()),
-                region: Some("California".to_string()),
-                country: Some("US".to_string()),
-                timezone: Some("America/Los_Angeles".to_string()),
-            }));
-
-        let value = serde_json::to_value(&tool).expect("serialize web search tool");
-        assert_eq!(value.get("type").and_then(|v| v.as_str()), Some("web_search_20250305"));
-        assert_eq!(value.get("name").and_then(|v| v.as_str()), Some("web_search"));
-        assert_eq!(value.get("allowed_domains").and_then(|v| v.as_array()).map(Vec::len), Some(1));
-        assert!(value.get("user_location").is_some());
-    }
-
-    #[test]
-    fn message_request_adds_web_search_tool() {
-        let request = MessageRequest::new().add_web_search_tool(WebSearchTool::new());
-        let tools = request.tools.expect("web search tool attached");
-        assert_eq!(tools.len(), 1);
-        assert!(matches!(tools[0], RequestTool::WebSearch(_)));
-    }
-
-    #[test]
-    fn parses_web_search_tool_result() {
-        let block: ContentBlock = serde_json::from_value(serde_json::json!({
-            "type": "web_search_tool_result",
-            "tool_use_id": "srvtoolu_123",
-            "content": [
-                {
-                    "type": "web_search_result",
-                    "url": "https://example.com",
-                    "title": "Example",
-                    "page_age": "April 30, 2025"
-                }
-            ]
-        }))
-        .expect("parse web search tool result");
-
-        match block {
-            ContentBlock::WebSearchToolResult { tool_use_id, content } => {
-                assert_eq!(tool_use_id, "srvtoolu_123");
-                match content {
-                    WebSearchToolContent::Results(results) => {
-                        assert_eq!(results.len(), 1);
-                        assert_eq!(results[0].url, "https://example.com");
-                    }
-                    WebSearchToolContent::Error(_) => panic!("expected results variant"),
-                }
-            }
-            other => panic!("unexpected block variant: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parses_web_search_tool_error() {
-        let block: ContentBlock = serde_json::from_value(serde_json::json!({
-            "type": "web_search_tool_result",
-            "tool_use_id": "srvtoolu_err",
-            "content": {
-                "type": "web_search_tool_result_error",
-                "error_code": "max_uses_exceeded"
-            }
-        }))
-        .expect("parse web search tool error");
-
-        match block {
-            ContentBlock::WebSearchToolResult { tool_use_id, content } => {
-                assert_eq!(tool_use_id, "srvtoolu_err");
-                match content {
-                    WebSearchToolContent::Error(error) => {
-                        assert!(matches!(error.error_code, WebSearchErrorCode::MaxUsesExceeded));
-                    }
-                    WebSearchToolContent::Results(_) => panic!("expected error variant"),
-                }
-            }
-            other => panic!("unexpected block variant: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn adaptive_thinking_serializes() {
-        let config = ThinkingConfig::adaptive(ThinkingEffort::High);
-        let value = serde_json::to_value(&config).unwrap();
-        assert_eq!(value["type"], "adaptive");
-        assert_eq!(value["effort"], "high");
-        assert!(value.get("budget_tokens").is_none());
-    }
-
-    #[test]
-    fn adaptive_thinking_with_display_omitted() {
-        let config = ThinkingConfig::adaptive(ThinkingEffort::Max).with_display_omitted();
-        let value = serde_json::to_value(&config).unwrap();
-        assert_eq!(value["type"], "adaptive");
-        assert_eq!(value["effort"], "max");
-        assert_eq!(value["display"], "omitted");
-    }
-
-    #[test]
-    fn thinking_effort_all_levels() {
-        for (effort, expected) in [
-            (ThinkingEffort::Low, "low"),
-            (ThinkingEffort::Medium, "medium"),
-            (ThinkingEffort::High, "high"),
-            (ThinkingEffort::Xhigh, "xhigh"),
-            (ThinkingEffort::Max, "max"),
-        ] {
-            let json = serde_json::to_value(effort).unwrap();
-            assert_eq!(json.as_str().unwrap(), expected);
-        }
-    }
-
-    #[test]
-    fn output_config_json_schema_serializes() {
-        let config = OutputConfig::json_schema(
-            "person",
-            serde_json::json!({
-                "type": "object",
-                "properties": { "name": { "type": "string" } },
-                "required": ["name"]
-            }),
-        );
-        let value = serde_json::to_value(&config).unwrap();
-        assert_eq!(value["format"]["type"], "json_schema");
-        assert_eq!(value["format"]["name"], "person");
-    }
-
-    #[test]
-    fn message_request_with_output_config_and_citations() {
-        let request = MessageRequest::new()
-            .max_tokens(1024)
-            .add_user_message("Extract data")
-            .output_config(OutputConfig::json_schema("data", serde_json::json!({})))
-            .enable_citations();
-
-        assert!(request.output_config.is_some());
-        assert!(request.citations.as_ref().unwrap().enabled);
-    }
-
-    #[test]
-    fn stop_reason_context_window_exceeded_round_trip() {
-        let reason = StopReason::ModelContextWindowExceeded;
-        let json = serde_json::to_value(&reason).unwrap();
-        assert_eq!(json, "model_context_window_exceeded");
-        let parsed: StopReason = serde_json::from_value(json).unwrap();
-        assert_eq!(parsed, StopReason::ModelContextWindowExceeded);
-    }
-
-    #[test]
-    fn web_search_v2_tool_serializes() {
-        let tool = WebSearchTool::new_v2().with_max_uses(Some(5));
-        let value = serde_json::to_value(&tool).unwrap();
-        assert_eq!(value["type"], "web_search_20260209");
-        assert_eq!(value["max_uses"], 5);
-    }
-
-    #[test]
-    fn tool_choice_none_variant() {
-        // ToolChoice uses #[serde(untagged)], so None serializes as null
-        let choice = ToolChoice::None;
-        let json = serde_json::to_value(&choice).unwrap();
-        assert!(json.is_null());
-    }
-
-    #[test]
-    fn content_block_delta_with_thinking() {
-        let delta_json = serde_json::json!({
-            "type": "thinking_delta",
-            "thinking": "Let me think about this..."
-        });
-        let delta: ContentBlockDelta = serde_json::from_value(delta_json).unwrap();
-        assert_eq!(delta.block_type, "thinking_delta");
-        assert_eq!(delta.thinking.as_deref(), Some("Let me think about this..."));
-    }
-
-    #[test]
-    fn content_block_thinking_round_trip() {
-        let block = ContentBlock::Thinking {
-            thinking: "reasoning".to_string(),
-            signature: Some("sig123".to_string()),
-        };
-        let value = serde_json::to_value(&block).unwrap();
-        assert_eq!(value["type"], "thinking");
-        assert_eq!(value["thinking"], "reasoning");
-        assert_eq!(value["signature"], "sig123");
-
-        let parsed: ContentBlock = serde_json::from_value(value).unwrap();
-        assert_eq!(parsed, block);
-    }
-
-    #[test]
-    fn citations_config_serializes() {
-        let config = CitationsConfig::enabled();
-        let json = serde_json::to_value(&config).unwrap();
-        assert_eq!(json["enabled"], true);
-    }
-}
+mod tests;

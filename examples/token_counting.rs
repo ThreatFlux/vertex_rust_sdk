@@ -1,7 +1,9 @@
 //! Token counting example
 
 use std::convert::TryFrom;
-use threatflux_vertex_rust_sdk::{Content, CountTokensRequest, VertexClient};
+use threatflux_vertex_rust_sdk::{
+    config::DEFAULT_MODEL, Content, CountTokensRequest, VertexClient,
+};
 
 fn chars_to_f64(len: usize) -> f64 {
     u32::try_from(len).map_or(f64::MAX, f64::from)
@@ -25,7 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let simple_text = "How many tokens are in this sentence?";
     let request1 = CountTokensRequest::new(simple_text);
 
-    let response1 = client.count_tokens("gemini-2.0-flash-001", &request1).await?;
+    let response1 = client.count_tokens(DEFAULT_MODEL, &request1).await?;
     println!("Text: \"{simple_text}\"");
     println!("Token count: {}\n", response1.total_tokens);
 
@@ -34,7 +36,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let long_text = "Artificial intelligence (AI) is intelligence demonstrated by machines, in contrast to the natural intelligence displayed by humans and animals. Leading AI textbooks define the field as the study of 'intelligent agents': any device that perceives its environment and takes actions that maximize its chance of successfully achieving its goals.";
     let request2 = CountTokensRequest::new(long_text);
 
-    let response2 = client.count_tokens("gemini-2.0-flash-001", &request2).await?;
+    let response2 = client.count_tokens(DEFAULT_MODEL, &request2).await?;
     println!("Text length: {} characters", long_text.len());
     println!("Token count: {}", response2.total_tokens);
     println!(
@@ -53,7 +55,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ];
 
     let request3 = CountTokensRequest::with_contents(conversation);
-    let response3 = client.count_tokens("gemini-2.0-flash-001", &request3).await?;
+    let response3 = client.count_tokens(DEFAULT_MODEL, &request3).await?;
     println!("Conversation turns: 5 (3 user + 2 model + 1 pending user)");
     println!("Total conversation tokens: {}\n", response3.total_tokens);
 
@@ -80,7 +82,7 @@ def fibonacci(n):
 print(fibonacci(10))
 "#;
     let request4 = CountTokensRequest::new(code_text);
-    let response4 = client.count_tokens("gemini-2.0-flash-001", &request4).await?;
+    let response4 = client.count_tokens(DEFAULT_MODEL, &request4).await?;
     println!("Code length: {} characters", code_text.len());
     println!("Token count: {}", response4.total_tokens);
     println!(
@@ -102,7 +104,7 @@ print(fibonacci(10))
 
     for (language, text) in texts {
         let request = CountTokensRequest::new(text);
-        let response = client.count_tokens("gemini-2.0-flash-001", &request).await?;
+        let response = client.count_tokens(DEFAULT_MODEL, &request).await?;
         println!("{language}: \"{text}\" - {} tokens", response.total_tokens);
     }
 

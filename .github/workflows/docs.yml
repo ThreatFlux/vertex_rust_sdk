@@ -88,9 +88,7 @@ jobs:
             CONTRIBUTING.md
             SECURITY.md
             docs/api-coverage.md
-            docs/sdk-feature-audit.md
             docs/configuration.md
-            docs/README_STANDARDS.md
           fail: true
           failIfEmpty: true
           lycheeVersion: v0.24.2

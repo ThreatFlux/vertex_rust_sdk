@@ -113,8 +113,7 @@ mod tests {
                 prompt_token_count: 10,
                 candidates_token_count: Some(20),
                 total_token_count: 30,
-                traffic_type: None,
-                modality_token_count: None,
+                ..Default::default()
             }),
         }
     }
