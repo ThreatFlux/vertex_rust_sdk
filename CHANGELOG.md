@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `vertex-chat` sends messages that only start with `temp` to the model, such as
+  "Temperature in Paris?". It read them as the temperature command. The command
+  is `temp` or `temp` and a number.
+- `vertex-chat` stops at the end of its input, such as Ctrl+D or the last line of a pipe.
+  It printed its prompt again and again.
+
 ## [2.0.0] - 2027-01-01
 
 This release brings the SDK up to the current Vertex AI API and changes its own API in
@@ -199,11 +207,6 @@ shows how to update your code for each entry marked **Breaking**.
 
 ### Other fixes
 
-- `vertex-chat` sends messages that only start with `temp` to the model, such as
-  "Temperature in Paris?". It read them as the temperature command. The command
-  is `temp` or `temp` and a number.
-- `vertex-chat` stops at the end of its input, such as Ctrl+D or the last line of a pipe.
-  It printed its prompt again and again.
 - `Config::api_version` and `VERTEX_API_VERSION` take effect for content generation
   and token counting.
 - A failed `:predict` embedding request returns the error of Vertex.
