@@ -24,6 +24,11 @@ where
     loop {
         prompt_user(output)?;
         let line = input.read_line()?;
+        if line.is_empty() {
+            // The end of the input, such as Ctrl+D. The prompt has no line break.
+            output.println("")?;
+            break;
+        }
         let trimmed = line.trim();
 
         if trimmed.is_empty() {
@@ -294,6 +299,19 @@ mod tests {
         assert!(rendered.contains("Assistant"));
         assert!(rendered.contains("Statistics"));
         assert!(rendered.contains("Goodbye"));
+    }
+
+    #[tokio::test]
+    async fn stops_at_the_end_of_the_input() {
+        for lines in [vec!["stats", ""], vec!["", ""], vec!["temp", "", ""]] {
+            let service = MockChatService::new(vec![]);
+            let mut input = QueueInput::new(lines.iter().map(ToString::to_string).collect());
+            let mut output = BufferOutput::default();
+
+            let result = run_chat(test_config(), &service, &mut input, &mut output).await;
+            assert!(result.is_ok(), "{lines:?}: {result:?}");
+            assert!(output.into_string().ends_with('\n'), "{lines:?}");
+        }
     }
 
     #[tokio::test]

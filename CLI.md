@@ -113,7 +113,7 @@ While chatting, you can use these commands:
 - `clear` - Clear conversation history
 - `stats` - Show conversation statistics
 - `temp` or `temp 1.5` - Change the temperature
-- `quit` / `exit` / `bye` - Exit the chat
+- `quit` / `exit` / `bye` - Exit the chat. Ctrl+D and the end of piped input do too.
 
 A command is the whole message, in any case. Everything else goes to the model, also
 a message such as `Temperature in Paris?` or `help me with Rust`.
